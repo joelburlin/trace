@@ -1,0 +1,7 @@
+trace.html
+trace-*.html
+_*.cjs
+shot_*.png
+aliases.json
+__pycache__/
+*.pyc

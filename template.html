@@ -1,0 +1,699 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trace — my days, drawn live · pencil</title>
+<style>
+  /* PENCIL EDITION — hand-drawn graphite on EKG chart paper. The print direction taken to
+     the max: warm paper with grain, a faint dusty-red strip-chart grid, graphite ink,
+     colored-pencil lanes, sketched borders. Committed fully to light. Every wobble is a
+     deterministic hash of coordinates — no randomness, frames are stable. */
+  :root{
+    color-scheme:light;
+    --bg:#f5f0e3; --surface:#faf6ea; --surface-2:#efe8d6; --border:#d3c9b2;
+    --text:#2c2822; --muted:#6b6353; --faint:#9c9280; --ui:#9c4130; --idle:#a89d88;
+    --rule:#b3624f; --graphite:#3a352d;
+    --shadow:2px 3px 0 rgba(44,40,34,.08);
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Charter,Georgia,"Times New Roman",serif;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    /* EKG chart paper: 1mm hairlines + a bolder rule every 5th, both barely-there */
+    --paper-grid:
+      repeating-linear-gradient(0deg, rgba(179,98,79,.075) 0 1px, transparent 1px 45px),
+      repeating-linear-gradient(90deg, rgba(179,98,79,.075) 0 1px, transparent 1px 45px),
+      repeating-linear-gradient(0deg, rgba(179,98,79,.045) 0 1px, transparent 1px 9px),
+      repeating-linear-gradient(90deg, rgba(179,98,79,.045) 0 1px, transparent 1px 9px),
+      linear-gradient(180deg,#f6f1e6 0%,#f3edde 100%);
+  }
+  *{box-sizing:border-box}
+  ::selection{background:#e7d9bd}
+  body{margin:0;background-color:var(--bg);background-image:var(--paper-grid);
+    background-attachment:fixed;color:var(--text);font-family:var(--serif);line-height:1.5;
+    -webkit-font-smoothing:antialiased}
+  /* paper grain — one fixed overlay, multiplied over everything */
+  body::after{content:"";position:fixed;inset:0;z-index:70;pointer-events:none;opacity:.05;
+    mix-blend-mode:multiply;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23g)'/%3E%3C/svg%3E")}
+  body.dayopen{overflow:hidden}
+
+  /* fixed top HUD — present in both views */
+  .hud{position:fixed;top:0;left:0;right:0;z-index:40;display:flex;align-items:center;gap:18px;
+    padding:10px 18px;pointer-events:none}
+  .hud>*{pointer-events:auto}
+  .brand{font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
+  .brand b{font-family:var(--serif);font-style:italic;font-weight:700;font-size:16px;
+    letter-spacing:.01em;text-transform:none;color:var(--text)}
+  .legend{display:flex;gap:13px;flex-wrap:wrap;font-family:var(--mono);font-size:10.5px;
+    letter-spacing:.04em;color:var(--muted);margin-left:auto}
+  .legend .chip{display:inline-flex;align-items:center;gap:6px}
+  .legend .sw{width:13px;height:3.5px;border-radius:2px/60%;display:inline-block;transform:rotate(-2deg)}
+  body.dayopen .legend{display:none}
+  .hbtn{display:inline-flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:13px;
+    color:var(--muted);background:rgba(250,246,234,.92);
+    border:1.3px solid #8a8270;border-radius:10px 4px 9px 5px/5px 9px 4px 10px;
+    min-width:34px;height:34px;padding:0 12px;cursor:pointer}
+  .hbtn:hover{color:var(--text);border-color:var(--graphite)}
+  .hbtn.primary{color:var(--bg);background:var(--graphite);border-color:var(--graphite);font-weight:600}
+  .hbtn.on{color:var(--ui);border-color:var(--ui)}
+  .hbtn:disabled{opacity:.35;cursor:default}
+  .hbtn:focus-visible{outline:2px solid var(--ui);outline-offset:2px}
+
+  /* grid = the page */
+  #gridview{padding:52px 0 24px}
+  #gridview.fade{opacity:0}
+  #gridview{transition:opacity .4s ease}
+  #gcv{display:block;width:100%}
+
+  /* day = full-viewport overlay (same chart paper) */
+  #dayview{position:fixed;inset:0;z-index:20;background-color:var(--bg);
+    background-image:var(--paper-grid);opacity:0;transition:opacity .32s ease}
+  #dayview.show{opacity:1}
+  #cv{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+  #cv.grabbing{cursor:grabbing}
+  #tcv{position:fixed;inset:0;z-index:30;pointer-events:none;display:none}
+
+  /* floating control pill (bottom center) — a paper slip; everything else under ⋯ */
+  .daybar{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);z-index:25;
+    display:flex;align-items:center;gap:8px;padding:8px 10px;
+    border:1.3px solid #756e5f;border-radius:14px 5px 12px 6px/6px 14px 5px 12px;
+    background:rgba(250,246,234,.94);box-shadow:var(--shadow);
+    transition:opacity .35s ease;white-space:nowrap}
+  #dayview.playing .daybar{opacity:.16}
+  #dayview.playing .daybar:hover{opacity:1}
+  .readout{display:inline-grid;grid-template-columns:88px 44px minmax(0,128px);align-items:center;
+    gap:0 8px;font-family:var(--mono);font-size:12px;color:var(--muted);
+    font-variant-numeric:tabular-nums;white-space:nowrap;margin:0 4px}
+  .readout .t{color:var(--text);font-weight:600}
+  .readout .foc{font-weight:600;overflow:hidden;text-overflow:ellipsis}
+  .readout .ff{color:var(--ui);font-weight:600;text-align:right}
+  /* the date reads as a link back to all days */
+  .readout .datebtn{font:inherit;letter-spacing:inherit;color:inherit;background:none;border:0;
+    padding:0;margin:0;text-align:left;cursor:pointer}
+  .readout .datebtn:hover{color:var(--text);text-decoration:underline;text-decoration-style:wavy;
+    text-decoration-color:var(--rule);text-underline-offset:3px}
+  .readout .datebtn:focus-visible{outline:2px solid var(--ui);outline-offset:2px;border-radius:3px}
+  /* hover tooltips on the control pill */
+  .daybar [data-tip]{position:relative}
+  .daybar [data-tip]:hover::after,.daybar [data-tip]:focus-visible::after{
+    content:attr(data-tip);position:absolute;bottom:calc(100% + 9px);left:50%;transform:translateX(-50%);
+    white-space:nowrap;font-family:var(--mono);font-size:10.5px;letter-spacing:.03em;
+    color:var(--bg);background:var(--graphite);padding:4px 8px;
+    border-radius:6px 3px 6px 3px/3px 6px 3px 6px;box-shadow:var(--shadow);pointer-events:none;z-index:60}
+
+  /* info (ⓘ) */
+  .infopanel{position:fixed;top:52px;right:16px;z-index:45;max-width:430px;padding:14px 16px;
+    border:1.3px solid #756e5f;border-radius:14px 6px 12px 7px/7px 12px 6px 14px;
+    background:rgba(250,246,234,.97);box-shadow:var(--shadow);
+    font-size:13.5px;color:var(--muted)}
+  .infopanel b{color:var(--text)}
+  .infopanel code{font-family:var(--mono);font-size:.9em;background:var(--surface-2);padding:1px 5px;border-radius:4px 2px 4px 2px/2px 4px 2px 4px}
+  .hbtn.tog::before{content:"";width:9px;height:9px;border:1.6px solid currentColor;border-radius:2px;margin-right:7px;flex:none;background:transparent}
+  .hbtn.tog.on::before{background:currentColor}
+  .hbtn.tog{opacity:.75} .hbtn.tog.on{opacity:1}
+  @media (max-width:640px){
+    .daybar{gap:5px;padding:6px 8px;max-width:96vw;bottom:12px}
+    .hbtn{min-width:30px;height:30px;padding:0 8px;font-size:12px}
+    .readout{font-size:11px;gap:0 6px}
+    .readout .foc{display:none}
+  }
+</style>
+</head>
+<body>
+  <div class="hud">
+    <span class="brand"><b>Trace</b> <span style="opacity:.55">— stream</span> · <span id="rangetag"></span></span>
+    <div class="legend" id="legend"></div>
+    <button class="hbtn tog" id="priv" aria-pressed="false" title="Preview with project names hidden">🔒 Private</button>
+    <button class="hbtn" id="infobtn" title="What am I looking at?">ⓘ</button>
+  </div>
+
+  <section id="gridview">
+    <canvas id="gcv"></canvas>
+  </section>
+
+  <section id="dayview" hidden>
+    <canvas id="cv"></canvas>
+    <div class="daybar">
+      <button class="hbtn" id="back" data-tip="All days (Esc)" aria-label="All days">▦</button>
+      <button class="hbtn" id="prevday" data-tip="Previous day (←)" aria-label="Previous day">|◀</button>
+      <button class="hbtn primary" id="play" data-tip="Play / Pause (Space)" aria-label="Play or pause">▶</button>
+      <button class="hbtn" id="nextday" data-tip="Next day (→)" aria-label="Next day">▶|</button>
+      <span class="readout"><button class="datebtn" id="dtag" data-tip="All days" aria-label="Back to all days"></button><span class="t" id="clock">—</span>
+        <span class="foc" id="foc">—</span></span>
+    </div>
+  </section>
+
+  <canvas id="tcv"></canvas>
+
+  <div class="infopanel" id="info" hidden>
+    <p style="margin:0 0 8px"><b>What you're seeing</b></p>
+    <ul style="margin:0 0 8px;padding-left:1.15em;line-height:1.65">
+      <li>Each row is a day.</li>
+      <li>Colors are projects; the glowing point is <b>you</b>, moving between them.</li>
+      <li>The point <b>parks</b> when idle, turns <b>white</b> while hopping lanes.</li>
+      <li>A lane <b>braids into threads</b> when parallel sessions run at once.</li>
+      <li>Click a day to replay it.</li>
+    </ul>
+    <p style="margin:0;opacity:.7">Built from the messages you typed — no LLM, all local.</p>
+  </div>
+
+<script>window.__DATA__ = __DATA_JSON__;</script>
+<script>
+(function(){
+const DATA=window.__DATA__;
+const DAYS=DATA.days, COL=DATA.projects;
+// PENCIL: pull project colors toward a colored-pencil box — hue kept, chroma softened,
+// lightness pinned to a mid pigment band so every lane reads as pencil on warm paper
+// (legend uses the same processed COL)
+(function(){
+  const rgb=h=>{ h=(h||"").trim().replace("#",""); if(h.length===3)h=h.split("").map(c=>c+c).join("");
+    const n=parseInt(h,16)||0; return [(n>>16)&255,(n>>8)&255,n&255]; };
+  const toHsl=([r,g,b])=>{ r/=255;g/=255;b/=255;
+    const mx=Math.max(r,g,b),mn=Math.min(r,g,b),l=(mx+mn)/2;
+    if(mx===mn)return [0,0,l];
+    const d=mx-mn, s=l>0.5?d/(2-mx-mn):d/(mx+mn);
+    const h=mx===r?(g-b)/d+(g<b?6:0):mx===g?(b-r)/d+2:(r-g)/d+4;
+    return [h/6,s,l]; };
+  const chan=(p,q,t)=>{ if(t<0)t+=1; if(t>1)t-=1;
+    if(t<1/6)return p+(q-p)*6*t; if(t<1/2)return q;
+    if(t<2/3)return p+(q-p)*(2/3-t)*6; return p; };
+  const toHex=([h,s,l])=>{ let r,g,b;
+    if(s===0){ r=g=b=l; } else { const q=l<0.5?l*(1+s):l+s-l*s, p=2*l-q;
+      r=chan(p,q,h+1/3); g=chan(p,q,h); b=chan(p,q,h-1/3); }
+    const c=x=>Math.round(x*255).toString(16).padStart(2,"0");
+    return "#"+c(r)+c(g)+c(b); };
+  for(const p in COL){ const [h,s,l]=toHsl(rgb(COL[p]));
+    const s2=s<0.06?s:Math.max(Math.min(s*0.72,0.52),0.30);
+    const l2=Math.max(0.30,Math.min(0.50,0.40+(l-0.42)*0.55));
+    COL[p]=toHex([h,s2,l2]); }
+})();
+let WIN=DATA.win||[420,1410];
+const GWIN=DATA.win||[420,1410];
+document.getElementById("rangetag").textContent=DATA.range||"";
+
+const cvar=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let C_IDLE,C_FAINT,C_GRID,C_MUTED,C_TEXT,C_BG,C_RULE;
+function refreshColors(){ C_IDLE=cvar("--idle");C_FAINT=cvar("--faint");C_GRID=cvar("--border");
+  C_MUTED=cvar("--muted");C_TEXT=cvar("--text");C_BG=cvar("--bg");C_RULE=cvar("--rule"); }
+refreshColors();
+
+const FADESPAN=260, NIGHT_LEN=170, Y_EASE=9, MAX_MPS=280, PRUNE_FADE=14, MOVE="#332e26";
+const TGAP=11, RAMP=5;                                      // thread spread (px) / braid edge ramp (min)
+const MONO='ui-monospace,"SF Mono",Menlo,monospace';
+// ghost hour numeral + optional day-night tint (⋯ toggle)
+const GHOST_A=0.12, GHOST_S=0.58, GHOST_PRE="italic 600 ", GHOST_FF='Georgia,"Iowan Old Style","Times New Roman",serif';
+const labelGlow={};
+const ALIAS=DATA.alias||{}; let privateMode=false;
+const disp=p=>privateMode?(ALIAS[p]||"•••"):p;   // preview only — the file still contains real names; share via build.py --share
+let paceUser=1, MIN_MPS=1.5, LONG_REF=45, PRUNE_AFTER=40;   // live-tunable
+const hhmm=m=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(Math.round(m)%60).toString().padStart(2,"0");
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const smoothstep=x=>{ x=clamp(x,0,1); return x*x*(3-2*x); };
+const easeInOutCubic=t=>t<0.5?4*t*t*t:1-Math.pow(-2*t+2,3)/2;
+function slotOffset(i){ if(i===0)return 0; const k=Math.ceil(i/2); return (i%2===1)?k:-k; }
+// PENCIL: deterministic pseudo-noise — a hash of coordinates, NEVER Math.random.
+// One sin per call; frames are byte-stable for the same inputs.
+const n2=(x,y)=>{ const s=Math.sin(x*127.1+y*311.7)*43758.5453; return s-Math.floor(s); };
+const wob=(x,y,a)=>(n2(x,y)-0.5)*2*a;
+
+// ---- STREAM: every day on one absolute-minute axis; nights zip past in the flow ----
+const DAY0=new Date(DAYS[0].date+"T00:00:00");
+const dayIdx=d=>Math.round((new Date(d.date+"T00:00:00")-DAY0)/86400000);
+const S_ACT=[], S_TH={}, S_SWP={}, EPIS=[], DLAB={};
+DAYS.forEach((d,i)=>{ const off=dayIdx(d)*1440; DLAB[dayIdx(d)]=d.label;
+  const eb={};                                   // per-day lane episodes (slots reset each day)
+  d.act.forEach(a=>{
+    if(!(a.p in eb)){ eb[a.p]={p:a.p,slot:slotOffset(Object.keys(eb).length),birth:a.s+off,end:a.e+off,day:i,segs:[]}; EPIS.push(eb[a.p]); }
+    const ep=eb[a.p]; ep.end=a.e+off; ep.segs.push([a.s+off,a.e+off]);
+    S_ACT.push({p:a.p,s:a.s+off,e:a.e+off,ep}); });
+  for(const p in (d.th||{})){ const arr=(S_TH[p]=S_TH[p]||[]); const base=arr.length;
+    d.th[p].forEach(t=>arr.push({id:t.id,label:t.label,segs:t.segs.map(sg=>[sg[0]+off,sg[1]+off])}));
+    if(d.swp&&d.swp[p]){ const sw=(S_SWP[p]=S_SWP[p]||[]);
+      d.swp[p].forEach(sv=>sw.push([sv[0]+off,sv[1]+base])); } }
+});
+
+const gridEl=document.getElementById("gridview"), dayEl=document.getElementById("dayview");
+let di=0, ACT=[], SW=[], TH={}, SWP={}, BRAID={}, birth={}, laneOf={}, slotOf={}, firstS=0, lastE=0;
+let T=0, displayY=0;
+
+// braid intervals: maximal stretches where >=2 sessions of a project overlap → the lane splits
+function computeBraids(){
+  BRAID={};
+  for(const p in TH){
+    const edges=[];
+    TH[p].forEach((t,idx)=>t.segs.forEach(sg=>{ edges.push([sg[0],1,idx]); edges.push([sg[1],-1,idx]); }));
+    edges.sort((a,b)=>a[0]-b[0]||b[1]-a[1]);                // starts before ends at the same minute
+    const act=new Set(), iv=[]; let cs=null, parts=null;
+    for(const [t,d,idx] of edges){
+      if(d>0){ act.add(idx);
+        if(act.size>=2){ if(cs===null){ cs=t; parts=new Set(act); } else parts.add(idx); } }
+      else { act.delete(idx);
+        if(cs!==null&&act.size<2){ iv.push({s:cs,e:t,parts:[...parts].sort((a,b)=>a-b)}); cs=null; parts=null; } }
+    }
+    const merged=[];
+    iv.forEach(b=>{ const last=merged[merged.length-1];
+      if(last&&b.s-last.e<4){ last.e=b.e; last.parts=[...new Set([...last.parts,...b.parts])].sort((a,b)=>a-b); }
+      else merged.push(b); });
+    const keep=merged.filter(b=>b.e-b.s>=2);
+    if(keep.length) BRAID[p]=keep;
+  }
+}
+function braidAt(p,t){ const iv=BRAID[p]; if(!iv)return null;
+  for(const b of iv){ if(t>=b.s&&t<=b.e)return b; } return null; }
+function threadOffset(p,idx,t){ const b=braidAt(p,t); if(!b)return 0;
+  const j=b.parts.indexOf(idx); if(j<0)return 0;
+  const r=smoothstep(Math.min((t-b.s)/RAMP,(b.e-t)/RAMP,1));
+  return (j-(b.parts.length-1)/2)*TGAP*r; }
+function currentThread(p,t){ const sw=SWP[p]; if(!sw||!sw.length)return 0;
+  let idx=sw[0][1]; for(const s of sw){ if(s[0]<=t)idx=s[1]; else break; } return idx; }
+function subtractBraids(p,s,e){ const iv=BRAID[p]; if(!iv)return [[s,e]];
+  const out=[]; let cur=s;
+  for(const b of iv){ if(b.e<=cur||b.s>=e)continue;
+    if(b.s>cur)out.push([cur,b.s]); cur=Math.max(cur,b.e); if(cur>=e)break; }
+  if(cur<e)out.push([cur,e]); return out; }
+
+function loadStream(){
+  ACT=S_ACT; TH=S_TH; SWP=S_SWP;
+  SW=ACT.map(a=>a.s);
+  for(const p in SWP) SWP[p].forEach(sv=>SW.push(sv[0]));   // thread switches count as switches
+  SW.sort((a,b)=>a-b);
+  computeBraids();
+  firstS=ACT.length?ACT[0].s:0; lastE=ACT.length?ACT[ACT.length-1].e:0;
+  WIN=[Math.max(0,firstS-15), lastE+15];
+}
+const dayStart=i=>DAYS[i].act[0].s+dayIdx(DAYS[i])*1440;
+const dayEnd=i=>DAYS[i].act[DAYS[i].act.length-1].e+dayIdx(DAYS[i])*1440;
+function dayOfT(t){ let k=0; for(let i=0;i<DAYS.length;i++){ if(dayStart(i)<=t)k=i; else break; } return k; }
+function jumpDay(i,atEnd){ di=i; atEndJump=!!atEnd;
+  T=atEnd?dayEnd(i):Math.max(WIN[0],dayStart(i)-10); displayY=targetY(T);
+  document.getElementById("prevday").disabled=i<=0;
+  document.getElementById("nextday").disabled=i>=DAYS.length-1;
+}
+function loadDay(i,keepPlaying,atEnd){ jumpDay(i,atEnd); if(!keepPlaying) render(); }
+
+const cv=document.getElementById("cv"), ctx=cv.getContext("2d");
+let W=0,Hc=0,dpr=1,CX=0,CY=0;
+const PXPERMIN=2.4, LANEGAP=50;
+function resize(){ dpr=Math.max(1,Math.min(2,window.devicePixelRatio||1));
+  W=cv.clientWidth; Hc=cv.clientHeight; CX=W*0.58; CY=Hc*0.5;
+  cv.width=Math.round(W*dpr); cv.height=Math.round(Hc*dpr); ctx.setTransform(dpr,0,0,dpr,0,0); }
+const X=m=>CX+(m-T)*PXPERMIN;
+const laneY=p=>CY;
+const epY=ep=>CY+ep.slot*LANEGAP;
+function epFor(p,t){ let best=null; for(const ep of EPIS){ if(ep.birth>t)break;
+  if(ep.p===p&&t<=ep.end+PRUNE_AFTER+PRUNE_FADE+FADESPAN)best=ep; } return best; }
+const ageAlpha=m=>0.16+0.84*clamp(1-(T-m)/FADESPAN,0,1);   // the past never fully vanishes
+const hopAlpha=m=>clamp(1-(T-m)/45,0,1);                   // hops dissolve on their own fast clock
+const vis=x=>x>-40&&x<W+40;
+
+function lastSegAt(t){ let ls=null; for(let i=0;i<ACT.length;i++){ if(ACT[i].s<=t) ls=ACT[i]; else break; } return ls; }
+function targetY(t){ const ls=lastSegAt(t); if(!ls)return CY; let y=ls.ep?epY(ls.ep):CY;
+  if(TH[ls.p]&&t<=ls.e) y+=threadOffset(ls.p,currentThread(ls.p,t),t);
+  return y; }
+// elastic pace: asymmetric bump WITHIN the gap between two switches — ease out of a switch,
+// cruise, then brake hard only in the last ~12% so arrivals feel decisive, not sluggish;
+// peak scales with gap length so long calm gaps zip and short frantic ones crawl
+function paceAt(t){
+  let gs=WIN[0], ge=null;
+  for(let i=0;i<SW.length;i++){ if(SW[i]<=t) gs=SW[i]; else { ge=SW[i]; break; } }
+  if(ge===null) return MAX_MPS;                 // past the last switch → zip toward night
+  const L=ge-gs; if(L<=0) return MIN_MPS;
+  const u=(t-gs)/L;
+  const peak=MIN_MPS+(MAX_MPS-MIN_MPS)*smoothstep(L/LONG_REF);
+  return MIN_MPS+(peak-MIN_MPS)*Math.min(smoothstep(u/0.42),smoothstep((1-u)/0.12));
+}
+// PENCIL: butt caps — squared graphite marks, no glow anywhere
+function line(x1,y1,x2,y2,c,w,al,dash){ if(al<=0)return; ctx.save(); ctx.globalAlpha=al; ctx.strokeStyle=c;
+  ctx.lineWidth=w; ctx.lineCap="butt"; if(dash)ctx.setLineDash(dash);
+  ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); ctx.restore(); }
+// PENCIL: a hand-ruled line — quadratic through a slightly-off midpoint, seeded on data
+// coordinates so it never boils between frames
+function penLine(x1,y1,x2,y2,c,w,al,seed){ if(al<=0)return; ctx.save(); ctx.globalAlpha=al;
+  ctx.strokeStyle=c; ctx.lineWidth=w; ctx.lineCap="round";
+  const mx=(x1+x2)/2+wob(seed,11,1.4), my=(y1+y2)/2+wob(seed,17,1.4);
+  ctx.beginPath(); ctx.moveTo(x1,y1); ctx.quadraticCurveTo(mx,my,x2,y2); ctx.stroke(); ctx.restore(); }
+// PENCIL: a heavy graphite stroke along a lane — one wobbling polyline whose points sit at
+// fixed absolute minutes, so the trace scrolls rigidly with the paper and the tip "draws"
+// forward like an EKG stylus
+function penSeg(t1,t2,y,c,w,al,seed){ if(al<=0||t2-t1<=0)return;
+  ctx.save(); ctx.globalAlpha=al; ctx.strokeStyle=c; ctx.lineWidth=w;
+  ctx.lineCap="butt"; ctx.lineJoin="round"; ctx.beginPath();
+  ctx.moveTo(X(t1),y+wob(Math.round(t1),seed,1.1));
+  for(let t=Math.floor(t1/2)*2+2;t<t2;t+=2) ctx.lineTo(X(t),y+wob(t,seed,1.1));
+  ctx.lineTo(X(t2),y+wob(Math.round(t2),seed,1.1));
+  ctx.stroke(); ctx.restore(); }
+// PENCIL: a sketched circle — closed wobbly polyline, radius jitter hashed on (seed, spoke)
+function skCircle(x,y,r,c,w,al,seed){ if(al<=0)return; ctx.save(); ctx.globalAlpha=al;
+  ctx.strokeStyle=c; ctx.lineWidth=w; ctx.lineCap="round"; ctx.beginPath();
+  for(let i=0;i<=14;i++){ const a=i/14*6.283, r2=r+wob(seed,i%14,r*0.09);
+    const px=x+Math.cos(a)*r2, py=y+Math.sin(a)*r2*0.96;
+    if(i)ctx.lineTo(px,py); else ctx.moveTo(px,py); }
+  ctx.closePath(); ctx.stroke(); ctx.restore(); }
+function hexToRgb(h){ h=(h||"").trim().replace("#",""); if(h.length===3)h=h.split("").map(c=>c+c).join("");
+  const n=parseInt(h,16)||0; return [(n>>16)&255,(n>>8)&255,n&255]; }
+function lerpColor(a,b,t){ const A=hexToRgb(a),B=hexToRgb(b);
+  return `rgb(${Math.round(A[0]+(B[0]-A[0])*t)},${Math.round(A[1]+(B[1]-A[1])*t)},${Math.round(A[2]+(B[2]-A[2])*t)})`; }
+// pruning: a lane fades out after PRUNE_AFTER min idle, reappears (same slot) when the project returns
+function epLastEnd(ep,t){ let e=null; for(const sg of ep.segs){ if(sg[0]>t)break; e=Math.min(sg[1],t); } return e; }
+function epAlpha(ep){ if(ep.birth>T)return 0; const e=epLastEnd(ep,T); if(e===null)return 0;
+  return 1-smoothstep((T-e-PRUNE_AFTER)/PRUNE_FADE); }
+// sub-stretches of [s1,e1] where thread idx was the active (point-carrying) thread
+function activeStretches(p,idx,s1,e1){
+  const sw=SWP[p]; if(!sw||!sw.length) return idx===0?[[s1,e1]]:[];
+  let curIdx=sw[0][1]; for(const s of sw){ if(s[0]<=s1)curIdx=s[1]; else break; }
+  const out=[]; let cur=s1;
+  for(const s of sw){ if(s[0]<=s1||s[0]>=e1)continue;
+    if(curIdx===idx)out.push([cur,s[0]]); cur=s[0]; curIdx=s[1]; }
+  if(curIdx===idx)out.push([cur,e1]); return out;
+}
+// one thread's pencil polyline over [s1,e1] at lane y (same wobble seed → overlay sits on base)
+function strokeThread(p,idx,s1,e1,y,color,width,alpha){
+  if(alpha<=0||e1-s1<=0.3)return; const xa=X(s1),xb=X(e1); if(!vis(xa)&&!vis(xb))return;
+  ctx.save(); ctx.globalAlpha=alpha; ctx.strokeStyle=color; ctx.lineWidth=width;
+  ctx.lineCap="butt"; ctx.lineJoin="round"; ctx.beginPath(); let first=true;
+  for(let t=s1;;t+=1.25){ if(t>e1)t=e1;
+    const px=X(t), py=y+threadOffset(p,idx,t)+wob(t,(y|0)+idx,0.8);
+    if(first){ ctx.moveTo(px,py); first=false; } else ctx.lineTo(px,py);
+    if(t>=e1)break; }
+  ctx.stroke(); ctx.restore();
+}
+// braided stretches: each session thread is a faint 1px guide; the ACTIVE thread (the one the
+// point currently rides) draws full-color over the sub-stretches it owned — so at any moment one
+// strand is clearly lit and the emphasis weaves down the braid as the point hops between threads
+function drawBraidOne(p,b,y,la){
+  if(b.s>T)return; const be=Math.min(b.e,T); const lab=Math.max(la,.15);
+  for(const idx of b.parts){ const th=TH[p][idx];
+    for(const sg of th.segs){ const s1=Math.max(sg[0],b.s), e1=Math.min(sg[1],be);
+      if(e1-s1<=0.3)continue; const aa=lab*ageAlpha(e1);
+      strokeThread(p,idx,s1,e1,y,C_MUTED,1.1,0.55*aa);                    // inactive: faint guide
+      for(const[a2,b2]of activeStretches(p,idx,s1,e1))
+        strokeThread(p,idx,a2,b2,y,COL[p],3.6,0.98*aa); } }               // active: full-color stroke
+  // labels at braid birth (branch, else session stub)
+  if(b.e-b.s>10&&X(b.s)>-40&&X(b.s)<W+40){
+    ctx.save(); ctx.font="9.5px "+MONO; ctx.textAlign="left";
+    const k=b.parts.length;
+    b.parts.forEach((idx,j)=>{ const ly=y+(j-(k-1)/2)*TGAP;
+      ctx.globalAlpha=.6*ageAlpha(b.s)*lab; ctx.fillStyle=C_MUTED;
+      ctx.fillText(privateMode?TH[p][idx].id:TH[p][idx].label,X(b.s)+10,ly-6); });
+    ctx.restore(); }
+}
+// off-time treatments (shown while the point is parked / idle) — graphite, no glow:
+// Halo = a light circular scribble, Ring = a sketched circle, Dust = orbiting pencil ticks
+function drawOffTime(nf){ const c=C_IDLE;
+  if(offStyle==="halo"){ const br=0.5+0.5*Math.sin(pulseT/720);
+    ctx.save(); ctx.shadowBlur=0; ctx.strokeStyle=c; ctx.lineWidth=1; ctx.lineCap="round";
+    ctx.globalAlpha=.2*nf; ctx.beginPath();
+    for(let i=0;i<=44;i++){ const a=i/44*15.7+pulseT/2600, r=2.5+(i/44)*(7.5+br*3)+wob(3,i,1.1);
+      const px=CX+Math.cos(a)*r, py=displayY+Math.sin(a)*r*0.82;
+      if(i)ctx.lineTo(px,py); else ctx.moveTo(px,py); }
+    ctx.stroke();
+    ctx.globalAlpha=.45*nf; ctx.fillStyle=c; ctx.beginPath(); ctx.arc(CX,displayY,2.6+br*0.7,0,7); ctx.fill();
+    ctx.restore();
+  } else if(offStyle==="ring"){ const br=0.5+0.5*Math.sin(pulseT/900);
+    ctx.shadowBlur=0;
+    skCircle(CX,displayY,7+br*1.5,c,1.2,.55*nf,21);
+    skCircle(CX,displayY,12+br*2.5,c,1,.2*nf,22);
+    ctx.globalAlpha=.3*nf; ctx.fillStyle=c; ctx.beginPath(); ctx.arc(CX,displayY,1.6,0,7); ctx.fill();
+  } else { ctx.save(); ctx.shadowBlur=0; ctx.strokeStyle=c; ctx.lineWidth=1.2; ctx.lineCap="round"; const n=7;
+    for(let i=0;i<n;i++){ const a=i/n*6.283+pulseT/1700, r=8+4*Math.sin(pulseT/620+i*1.3);
+      const px=CX+Math.cos(a)*r, py=displayY+Math.sin(a)*r*0.7;
+      ctx.globalAlpha=(.32-.02*i)*nf; ctx.beginPath();
+      ctx.moveTo(px-1.6,py+1.2); ctx.lineTo(px+1.6,py-1.2); ctx.stroke(); }
+    ctx.globalAlpha=.28*nf; ctx.fillStyle=c; ctx.beginPath(); ctx.arc(CX,displayY,2,0,7); ctx.fill(); ctx.restore();
+  }
+}
+
+let playing=false,raf=null,lastTs=null,pulseT=0,ffNow=false,autoNext=true,lastSp=0,offStyle="halo",ambient=null,DEMO_LOOP=null;
+
+function render(){
+  // the chart paper scrolls under the fixed pen — vertical mm-rules track T exactly
+  dayEl.style.backgroundPosition=(-((T*PXPERMIN)%45)).toFixed(2)+"px 0px";
+  ctx.clearRect(0,0,W,Hc);
+  if(T>=WIN[0]){                                   // ghost clock — fixed digit cells, no jumping
+    ctx.save(); ctx.textAlign="center"; ctx.textBaseline="middle"; ctx.fillStyle=C_FAINT;
+    const gs=Math.round(Math.min(W*0.41,Hc*0.79)*GHOST_S);
+    ctx.font=GHOST_PRE+gs+"px "+GHOST_FF;
+    ctx.globalAlpha=GHOST_A;
+    const gstr=hhmm(((T%1440)+1440)%1440), gcw=gs*0.58, gx0=W*0.44-gcw*2;
+    for(let i=0;i<5;i++) ctx.fillText(gstr[i],gx0+i*gcw,CY);
+    const dmm=((T%1440)+1440)%1440, ddf=smoothstep(Math.min(1,dmm/25,(1440-dmm)/25));
+    ctx.font=GHOST_PRE+Math.round(gs*0.13)+"px "+GHOST_FF; ctx.globalAlpha=GHOST_A*ddf;
+    ctx.fillText(DLAB[Math.floor(T/1440)]||"",W*0.44,CY+gs*0.55);
+    ctx.restore();
+  }
+  ctx.save(); ctx.font="10px "+MONO; ctx.textAlign="center";
+  const H0=Math.floor(WIN[0]/60), H1=Math.ceil(WIN[1]/60);
+  for(let h=H0;h<=H1;h++){ const m=h*60; if(m>T||m<WIN[0])continue; const x=X(m); if(!vis(x))continue;
+    const a=ageAlpha(m); if(a<=0)continue; const isMid=(m%1440===0);  // hand-ruled hour lines; midnight heavier
+    line(x+wob(m,3,1.8),Hc*0.12,x+wob(m,5,1.8),Hc*0.88,C_RULE,isMid?1.6:1,(isMid?.5:.3)*a);
+    ctx.globalAlpha=.55*a; ctx.fillStyle=C_FAINT; ctx.fillText(hhmm(m%1440),x,Hc*0.92);
+    if(isMid&&DLAB[m/1440]){ ctx.globalAlpha=.7*a; ctx.fillText(DLAB[m/1440],x,Hc*0.12-6); }
+  } ctx.restore();
+  for(const ep of EPIS){ if(ep.birth>T)continue; if(X(ep.end)<-80)continue;
+    const y=epY(ep), la=epAlpha(ep);
+    line(Math.max(X(ep.birth),-40),y,Math.min(X(T),W+40),y,COL[ep.p],1,.18*la);  // ruled lane guide
+    for(const sg of ep.segs){ if(sg[0]>T)break; const e1=Math.min(sg[1],T);
+      subtractBraids(ep.p,sg[0],e1).forEach(part=>{ const x1=X(part[0]),x2=X(part[1]);
+        if(!vis(x1)&&!vis(x2))return; const aa=.95*ageAlpha(sg[1]), sd=ep.slot*3;
+        penSeg(part[0],part[1],y,COL[ep.p],8.5,.32*aa,sd+1);         // soft graphite flank
+        penSeg(part[0],part[1],y,COL[ep.p],4.8,.9*aa,sd+2); }); } }  // dark pressed core
+  for(const p in BRAID) for(const b of BRAID[p]){ if(b.s>T)continue;
+    const bep=epFor(p,b.s); if(bep) drawBraidOne(p,b,epY(bep),epAlpha(bep)); }
+  for(let i=0;i<ACT.length-1;i++){ const a=ACT[i],b=ACT[i+1]; if(b.s>T)continue;
+    if(X(b.s)<-80)continue;
+    const aY=epY(a.ep),bY=epY(b.ep),gap=b.s-a.e,moveDur=Math.min(gap,6),ms=b.s-moveDur;
+    if(gap>6){ penSeg(a.e,ms,aY,C_IDLE,1,.35*hopAlpha(ms),91);        // parked stretch: light idle line
+      penLine(X(ms),aY,X(b.s),bY,C_IDLE,1.2,.45*hopAlpha(b.s),b.s);   // hop: one pen flick
+    } else penLine(X(a.e),aY,X(b.s),bY,C_FAINT,1.4,.5*hopAlpha(b.s),b.s); }
+  const ls=lastSegAt(T), activeNow=!!(ls&&T>=ls.s&&T<=ls.e);
+  if(ls){ const ex=X(Math.min(ls.e,T));                              // one continuous pen line to the tip
+    penLine(ex,(ls.ep?epY(ls.ep):CY),CX,displayY,activeNow?C_FAINT:C_IDLE,activeNow?1.5:1.2,.6,ls.s); }
+  ctx.save(); ctx.font="600 12px "+MONO; ctx.textAlign="left";
+  for(const ep of EPIS){ if(ep.birth>T)continue; const la=epAlpha(ep); if(la<=0.02)continue;
+    const fin=clamp((T-ep.birth)/8,0,1),on=(activeNow&&ls&&ls.ep===ep);
+    const key=ep.p+ep.day, lt=on?1:0, lg0=labelGlow[key]===undefined?lt:labelGlow[key], lg=lg0+(lt-lg0)*0.09; labelGlow[key]=lg;
+    ctx.globalAlpha=(0.5+0.5*lg)*fin*la; ctx.fillStyle=lerpColor(C_MUTED,COL[ep.p],lg);
+    ctx.fillText(disp(ep.p),CX+12,epY(ep)+4); } ctx.restore();
+  const nf=1;
+  if(T>=firstS){
+    const ty=targetY(T); let moveness=clamp(Math.abs(displayY-ty)/(LANEGAP*0.85),0,1);
+    if(activeNow&&braidAt(ls.p,T))                        // thread-hop flash: scale to TGAP, not LANEGAP
+      moveness=Math.max(moveness,clamp(Math.abs(displayY-ty)/(TGAP*0.9),0,1)*0.8);
+    const baseC=activeNow?COL[ls.p]:C_IDLE, pc=lerpColor(baseC,MOVE,moveness);
+    ctx.save();
+    if(activeNow||moveness>0.03){                       // in a project, or hopping (graphite) between lanes
+      const pulseR=3.2+Math.sin(pulseT/260)*1.1;        // the pencil tip: solid nib + sketched double ring
+      ctx.shadowBlur=0;
+      skCircle(CX,displayY,9+pulseR,pc,1,.15*nf,5);
+      ctx.globalAlpha=1*nf; ctx.fillStyle=pc; ctx.beginPath(); ctx.arc(CX,displayY,4.2,0,7); ctx.fill();
+      skCircle(CX,displayY,6,pc,1,.5*nf,8);
+    } else { drawOffTime(nf); }                         // off-time: Halo / Ring / Dust
+    ctx.restore();
+  }
+  di=dayOfT(T);
+  document.getElementById("dtag").textContent=DAYS[di]?DAYS[di].label:"";
+  document.getElementById("clock").textContent=hhmm(((T%1440)+1440)%1440);
+  const foc=document.getElementById("foc");
+  if(activeNow){ foc.textContent=disp(ls.p); foc.style.color=COL[ls.p]; }
+  else if(T<firstS){ foc.textContent="—"; foc.style.color=C_FAINT; }
+  else { foc.textContent="parked"; foc.style.color=C_IDLE; }
+  window.__dbg={di,T:Math.round(T),born:Object.keys(birth).filter(p=>birth[p]<=T).length,
+    active:activeNow?ls.p:null,y:Math.round(displayY),speed:+lastSp.toFixed(1)};
+}
+
+function loop(ts){ if(!playing)return; if(lastTs==null)lastTs=ts; let dt=(ts-lastTs)/1000; if(dt>0.1)dt=0.1; lastTs=ts; pulseT=ts;
+  lastSp=paceAt(T)*paceUser; ffNow=lastSp>MIN_MPS*4+8;
+  T+=dt*lastSp;
+  if(DEMO_LOOP!=null && T>=dayEnd(DEMO_LOOP)){   // demo: loop a single day forever (snap to its own dawn)
+    T=Math.max(WIN[0],dayStart(DEMO_LOOP)); displayY=targetY(T); render(); raf=requestAnimationFrame(loop); return; }
+  const ty=targetY(T); displayY+=(ty-displayY)*Math.min(1,Y_EASE*dt);
+  if(T>=lastE){ T=lastE; ffNow=false; render(); pause(); return; }
+  render(); raf=requestAnimationFrame(loop); }
+let rewinding=false, atEndJump=false;
+function rewindThenPlay(){ rewinding=true; const from=T, i=dayOfT(from),
+  tgt=Math.max(WIN[0],dayStart(i)-Math.min(10,DAYS[i].act[0].s)); let t0=null;   // rewind to ~10m before the day's first activity, but never past its own midnight
+  function step(ts){ if(!rewinding)return; if(t0===null)t0=ts;
+    const pr=Math.min(1,(ts-t0)/650);
+    T=from+(tgt-from)*easeInOutCubic(pr); displayY=targetY(T); pulseT=ts; render();
+    if(pr<1) requestAnimationFrame(step); else { rewinding=false; play(); } }
+  requestAnimationFrame(step); }
+function play(){ if(rewinding)return;
+  if(atEndJump||T>=lastE){ atEndJump=false; rewindThenPlay(); return; }
+  playing=true; document.getElementById("play").textContent="❚❚";
+  dayEl.classList.add("playing");
+  lastTs=null; raf=requestAnimationFrame(loop); }
+function pause(){ playing=false; ffNow=false; rewinding=false; atEndJump=false; document.getElementById("play").textContent="▶";
+  dayEl.classList.remove("playing");
+  if(raf)cancelAnimationFrame(raf); startAmbient(); }
+// keep off-time / pulse animations alive while paused so styles can be compared on a still frame
+function ambientLoop(ts){ if(playing||dayEl.hidden){ ambient=null; return; } pulseT=ts; render(); ambient=requestAnimationFrame(ambientLoop); }
+function startAmbient(){ if(ambient==null&&!playing&&!dayEl.hidden) ambient=requestAnimationFrame(ambientLoop); }
+
+// ---- grid (home view): one penciled barcode row per day on the chart paper ----
+// PERF: no shadowBlur / per-sliver effects inside these loops — thousands of slivers.
+// Wobble = 3 hashed sins per sliver, one fillRect each; squared graphite marks.
+const gcv=document.getElementById("gcv"), gtx=gcv.getContext("2d");
+const GUT=118, ROWH=24, STRIP=13, GHEAD=30;
+let gW=0,gH=0,hoverRow=-1;
+const gx=m=>GUT+(m-GWIN[0])/(GWIN[1]-GWIN[0])*(gW-GUT-16);
+function rr(c,x,y,w,h,r){ c.beginPath(); if(c.roundRect)c.roundRect(x,y,w,h,r); else c.rect(x,y,w,h); }
+function gridResize(){ const d=Math.max(1,Math.min(2,window.devicePixelRatio||1));
+  gW=gcv.clientWidth; gH=GHEAD+DAYS.length*ROWH+12; gcv.style.height=gH+"px";
+  gcv.width=Math.round(gW*d); gcv.height=Math.round(gH*d); gtx.setTransform(d,0,0,d,0,0); }
+function gridRender(){ if(gridEl.hidden||!gW)return; gtx.clearRect(0,0,gW,gH);
+  const H0=Math.ceil(GWIN[0]/60), H1=Math.floor(GWIN[1]/60);
+  gtx.font="10px "+MONO;
+  for(let h=H0;h<=H1;h++){ const x=gx(h*60);                 // hand-ruled hour ticks, slight slant
+    gtx.globalAlpha=.32; gtx.strokeStyle=C_RULE; gtx.lineWidth=1;
+    gtx.beginPath(); gtx.moveTo(x+wob(h,1,1.8),GHEAD-6); gtx.lineTo(x+wob(h,2,1.8),gH-6); gtx.stroke();
+    if(h%2===0){ gtx.globalAlpha=.85; gtx.fillStyle=C_FAINT; gtx.textAlign="center";
+      gtx.fillText(String(h).padStart(2,"0"),x,14); } }
+  DAYS.forEach((d,i)=>{ const y=GHEAD+i*ROWH, sy=y+(ROWH-STRIP)/2, hov=i===hoverRow;
+    if(hov){ gtx.globalAlpha=.08; gtx.fillStyle=C_TEXT;
+      gtx.fillRect(gx(GWIN[0]),y+1,gx(GWIN[1])-gx(GWIN[0]),ROWH-2); }
+    gtx.globalAlpha=hov?.55:.3; gtx.strokeStyle=C_GRID; gtx.lineWidth=1;   // ledger baseline per day
+    gtx.beginPath(); gtx.moveTo(gx(GWIN[0]),sy+STRIP/2+wob(i,40,0.8));
+    gtx.lineTo(gx(GWIN[1]),sy+STRIP/2+wob(i,41,0.8)); gtx.stroke();
+    const wd=new Date(d.date+"T12:00:00").getDay(), wknd=(wd===5||wd===6);   // Fri/Sat weekend
+    gtx.globalAlpha=hov?1:.85; gtx.fillStyle=hov?C_TEXT:(wknd?cvar("--ui"):C_MUTED);
+    gtx.textAlign="left"; gtx.font=(wknd?"600 ":"")+"11px "+MONO;
+    gtx.fillText(d.label,14,y+ROWH/2+3.5);
+    d.act.forEach(sg=>{ const x1=gx(sg.s), w=Math.max(2.2,gx(sg.e)-x1);     // graphite bar strokes:
+      const hh=8+wob(sg.s,i*7+1,1.5), jy=wob(sg.s,i*7+2,1.1);               // jittered height + baseline,
+      gtx.globalAlpha=.72+wob(sg.s,i*7+3,0.14); gtx.fillStyle=COL[sg.p];    // uneven pressure via alpha
+      gtx.fillRect(x1,sy+(STRIP-hh)/2+jy,w,hh); });
+    if(hov){ const npr=new Set(d.act.map(a=>a.p)).size;
+      gtx.globalAlpha=.9; gtx.fillStyle=C_MUTED; gtx.textAlign="right"; gtx.font="10px "+MONO;
+      gtx.fillText(npr+" proj · "+d.act.length+" seg"+(d.th?" · threads":""),gW-12,y+ROWH/2+3.5); }
+  });
+  gtx.globalAlpha=1;
+}
+function rowAt(e){ const r=gcv.getBoundingClientRect(), i=Math.floor((e.clientY-r.top-GHEAD)/ROWH);
+  return (i>=0&&i<DAYS.length)?i:-1; }
+gcv.addEventListener("mousemove",e=>{ const i=rowAt(e);
+  if(i!==hoverRow){ hoverRow=i; gcv.style.cursor=i>=0?"pointer":"default"; gridRender(); } });
+gcv.addEventListener("mouseleave",()=>{ if(hoverRow!==-1){ hoverRow=-1; gridRender(); } });
+gcv.addEventListener("click",e=>{ const i=rowAt(e); if(i>=0) openDay(i); });
+
+// ---- grid ↔ day transition: the day's slivers fly from their grid row into their lane
+// positions in the completed replay frame, while the views crossfade beneath ----
+const tcv=document.getElementById("tcv"), ttx=tcv.getContext("2d");
+let transRunning=false;
+function sizeT(){ const d=Math.max(1,Math.min(2,window.devicePixelRatio||1));
+  tcv.width=Math.round(innerWidth*d); tcv.height=Math.round(innerHeight*d); ttx.setTransform(d,0,0,d,0,0); }
+function openDay(i,andThen){
+  if(transRunning)return; transRunning=true;
+  const r=gcv.getBoundingClientRect();
+  const iw=innerWidth, ih=innerHeight, cx=iw*0.58, cy=ih*0.5;
+  const D=DAYS[i], le=D.act.length?D.act[D.act.length-1].e:0;
+  const slot={}; let n=0;
+  D.act.forEach(a=>{ if(!(a.p in slot)){ slot[a.p]=slotOffset(n); n++; } });
+  const rowY=r.top+GHEAD+i*ROWH+(ROWH-STRIP)/2;
+  const items=D.act.map(sg=>({
+    gx1:gx(sg.s), gx2:gx(sg.s)+Math.max(2.2,gx(sg.e)-gx(sg.s)),
+    dx1:cx+(sg.s-le)*PXPERMIN, dx2:cx+(sg.e-le)*PXPERMIN,
+    dy:cy+slot[sg.p]*LANEGAP,
+    da:.95*clamp(1-(le-sg.e)/FADESPAN,0,1), c:COL[sg.p]}));
+  // day view ready underneath, invisible
+  dayEl.hidden=false; document.body.classList.add("dayopen");
+  resize(); loadDay(i,false,true);
+  sizeT(); tcv.style.display="block";
+  gridEl.classList.add("fade");
+  let shown=false; const DUR=520; let t0=null;
+  function step(ts){
+    if(t0===null)t0=ts;
+    const pr=clamp((ts-t0)/DUR,0,1), e=easeInOutCubic(pr);
+    const fadeOut=1-smoothstep((pr-0.55)/0.45);           // hand off to the real render
+    ttx.clearRect(0,0,iw,ih);
+    for(const it of items){
+      const x1=it.gx1+(it.dx1-it.gx1)*e, x2=it.gx2+(it.dx2-it.gx2)*e;
+      if(x2<-60||x1>iw+60)continue;
+      const h=STRIP+(6-STRIP)*e, y=rowY+((it.dy-h/2)-rowY)*e;
+      const al=(.95+(it.da-.95)*e)*fadeOut; if(al<=0.01)continue;
+      ttx.globalAlpha=al; ttx.fillStyle=it.c;
+      rr(ttx,x1,y,Math.max(x2-x1,2),h,1); ttx.fill(); }
+    if(pr>0.5&&!shown){ shown=true; dayEl.classList.add("show"); }
+    if(pr<1) requestAnimationFrame(step);
+    else { tcv.style.display="none"; gridEl.hidden=true; gridEl.classList.remove("fade");
+      transRunning=false; startAmbient(); if(andThen) andThen(); }
+  }
+  requestAnimationFrame(step);
+}
+function backToGrid(){
+  if(transRunning)return;
+  pause(); dayEl.classList.remove("show");
+  gridEl.hidden=false; gridEl.classList.add("fade");
+  gridResize(); gridRender();
+  // keep the day we just left in view
+  const target=gcv.getBoundingClientRect().top+window.scrollY+GHEAD+di*ROWH-innerHeight/2;
+  window.scrollTo({top:Math.max(0,target)});
+  requestAnimationFrame(()=>requestAnimationFrame(()=>gridEl.classList.remove("fade")));
+  setTimeout(()=>{ dayEl.hidden=true; document.body.classList.remove("dayopen"); },330);
+}
+
+// legend (projects ranked by total activity — insertion order of DATA.projects)
+const lg=document.getElementById("legend");
+function buildLegend(){ lg.innerHTML="";
+  Object.keys(COL).slice(0,10).forEach(p=>{ const s=document.createElement("span"); s.className="chip";
+    s.innerHTML=`<span class="sw" style="background:${COL[p]}"></span>${disp(p)}`; lg.appendChild(s); }); }
+buildLegend();
+document.getElementById("priv").addEventListener("click",e=>{ privateMode=!privateMode;
+  e.currentTarget.classList.toggle("on",privateMode); e.currentTarget.setAttribute("aria-pressed",privateMode);
+  buildLegend(); if(!gridEl.hidden)gridRender(); if(!dayEl.hidden)render(); });
+if(DATA.share)document.getElementById("priv").style.display="none";   // baked builds have nothing to reveal
+
+const infoEl=document.getElementById("info");
+function togglePanel(el,btn){ const show=el.hasAttribute("hidden");
+  if(show)el.removeAttribute("hidden"); else el.setAttribute("hidden","");
+  if(btn){ btn.classList.toggle("on",show); btn.setAttribute("aria-pressed",show); } return show; }
+document.getElementById("infobtn").addEventListener("click",e=>togglePanel(infoEl,e.currentTarget));
+
+document.getElementById("back").addEventListener("click",backToGrid);
+document.getElementById("dtag").addEventListener("click",backToGrid);   // click the date → all days
+document.getElementById("prevday").addEventListener("click",()=>{ if(di>0){ pause(); loadDay(di-1,false,true); } });
+document.getElementById("nextday").addEventListener("click",()=>{ if(di<DAYS.length-1){ pause(); loadDay(di+1,false,true); } });
+document.getElementById("play").addEventListener("click",()=>playing?pause():play());
+window.addEventListener("keydown",e=>{
+  if(e.key==="Escape"){
+    if(!infoEl.hasAttribute("hidden")){ togglePanel(infoEl,document.getElementById("infobtn")); return; }
+    if(!dayEl.hidden) backToGrid(); return; }
+  if(dayEl.hidden)return;
+  if(e.key==="ArrowLeft"&&di>0){ pause(); loadDay(di-1,false,true); }
+  else if(e.key==="ArrowRight"&&di<DAYS.length-1){ pause(); loadDay(di+1,false,true); }
+  else if(e.key===" "&&e.target===document.body){ e.preventDefault(); playing?pause():play(); } });
+
+// drag / wheel to pan the timeline directly in the canvas
+let dragging=false,dragX0=0,dragT0=0;
+cv.addEventListener("pointerdown",e=>{ dragging=true; dragX0=e.clientX; dragT0=T; pause();
+  cv.classList.add("grabbing"); cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointermove",e=>{ if(!dragging)return;
+  T=clamp(dragT0-(e.clientX-dragX0)/PXPERMIN,WIN[0],lastE); displayY=targetY(T); render(); });
+function endDrag(){ dragging=false; cv.classList.remove("grabbing"); }
+cv.addEventListener("pointerup",endDrag); cv.addEventListener("pointercancel",endDrag);
+cv.addEventListener("wheel",e=>{ if(Math.abs(e.deltaX)<=Math.abs(e.deltaY))return; e.preventDefault(); pause();
+  T=clamp(T+e.deltaX/PXPERMIN,WIN[0],lastE); displayY=targetY(T); render(); },{passive:false});
+
+window.addEventListener("resize",()=>{ if(!dayEl.hidden){ resize(); render(); }
+  if(!gridEl.hidden){ gridResize(); gridRender(); } });
+const mo=new MutationObserver(()=>{ refreshColors();
+  if(!dayEl.hidden)render(); if(!gridEl.hidden)gridRender(); });
+mo.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
+loadStream();
+gridResize(); gridRender();
+gcv.scrollIntoView({block:"end"});                       // land on the most recent days
+// deep-link: #day=YYYY-MM-DD[&play=1][&loop=1] — auto-open (and optionally play/loop) one day
+(function(){
+  const h=new URLSearchParams(location.hash.replace(/^#/,""));
+  const dstr=h.get("day"); if(!dstr)return;
+  const idx=DAYS.findIndex(d=>d.date===dstr); if(idx<0)return;
+  const reduce=matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const wantPlay=(h.has("play")||h.get("play")==="1")&&!reduce;
+  if(h.has("loop")||h.get("loop")==="1") DEMO_LOOP=idx;
+  const tgt=gcv.getBoundingClientRect().top+window.scrollY+GHEAD+idx*ROWH-innerHeight/2;
+  window.scrollTo({top:Math.max(0,tgt)});
+  openDay(idx, ()=>{ if(wantPlay) play(); });
+})();
+})();
+</script>
+</body>
+</html>

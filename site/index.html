@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trace — your working days, drawn in one line</title>
+<meta name="description" content="Trace replays your working days from your Claude Code transcripts: one glowing Point drawing a line through your project Lanes. Deterministic, no LLM, 100% local.">
+<!-- Machine-readable descriptor for agents/crawlers (schema.org) -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": ["SoftwareApplication", "SoftwareSourceCode"],
+  "name": "Trace",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "macOS, Linux, Windows",
+  "description": "Trace replays your working days from your Claude Code transcripts: one glowing point drawing a line through your project lanes. Deterministic (no LLM), 100% local, output is a single self-contained HTML file.",
+  "url": "https://github.com/itailulu/trace",
+  "codeRepository": "https://github.com/itailulu/trace",
+  "programmingLanguage": "Python",
+  "runtimePlatform": "Python 3.9+",
+  "license": "https://opensource.org/licenses/MIT",
+  "isAccessibleForFree": true,
+  "author": {
+    "@type": "Person",
+    "name": "Itai Lulu Koren",
+    "url": "https://github.com/itailulu"
+  }
+}
+</script>
+<style>
+  /* PENCIL — hand-drawn graphite on EKG chart paper, same hand as the tool itself.
+     Warm paper, faint dusty-red strip-chart rules, colored-pencil lanes, sketched borders.
+     No glow anywhere; butt-cap strokes; offsets are hard, not blurred. */
+  :root{
+    color-scheme:light;
+    --bg:#f5f0e3; --surface:#faf6ea; --surface-2:#efe8d6; --border:#d3c9b2;
+    --text:#2c2822; --muted:#6b6353; --faint:#9c9280; --ui:#9c4130; --idle:#a89d88;
+    --rule:#b3624f; --graphite:#3a352d;
+    --pblue:#566e9c; --pgreen:#5d7a45; --pochre:#8a6d3b;
+    --shadow:2px 3px 0 rgba(44,40,34,.08);
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Charter,Georgia,"Times New Roman",serif;
+    /* EKG chart paper: 1mm hairlines + a bolder rule every 5th, both barely-there */
+    --paper-grid:
+      repeating-linear-gradient(0deg, rgba(179,98,79,.075) 0 1px, transparent 1px 45px),
+      repeating-linear-gradient(90deg, rgba(179,98,79,.075) 0 1px, transparent 1px 45px),
+      repeating-linear-gradient(0deg, rgba(179,98,79,.045) 0 1px, transparent 1px 9px),
+      repeating-linear-gradient(90deg, rgba(179,98,79,.045) 0 1px, transparent 1px 9px),
+      linear-gradient(180deg,#f6f1e6 0%,#f3edde 100%);
+    /* a sketched, uneven corner — the tool's signature border radius */
+    --sketch-r:14px 5px 12px 6px/6px 14px 5px 12px;
+    --sketch-r2:10px 4px 9px 5px/5px 9px 4px 10px;
+  }
+  *{box-sizing:border-box}
+  ::selection{background:#e7d9bd}
+  html{scroll-behavior:smooth}
+  body{margin:0;background-color:var(--bg);background-image:var(--paper-grid);
+    background-attachment:fixed;color:var(--text);font-family:var(--serif);line-height:1.55;
+    -webkit-font-smoothing:antialiased;overflow-x:hidden}
+  /* paper grain — one fixed overlay, multiplied over everything (including the demo frame) */
+  body::after{content:"";position:fixed;inset:0;z-index:70;pointer-events:none;opacity:.05;
+    mix-blend-mode:multiply;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23g)'/%3E%3C/svg%3E")}
+
+  a{color:inherit}
+  a:focus-visible,button:focus-visible{outline:2px solid var(--ui);outline-offset:2px;border-radius:3px}
+  .wrap{max-width:880px;margin:0 auto;padding:0 22px}
+
+  /* top HUD — same slip of paper the tool pins its brand to */
+  .hud{display:flex;align-items:baseline;gap:18px;padding:16px 22px;max-width:1100px;margin:0 auto}
+  .hud .brand{font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
+  .hud .brand b{font-family:var(--serif);font-style:italic;font-weight:700;font-size:17px;
+    letter-spacing:.01em;text-transform:none;color:var(--text)}
+  .hud .gh{margin-left:auto;font-family:var(--mono);font-size:11.5px;letter-spacing:.05em;
+    color:var(--muted);text-decoration:underline;text-decoration-style:wavy;
+    text-decoration-color:var(--rule);text-underline-offset:4px;text-decoration-thickness:1px}
+  .hud .gh:hover{color:var(--text)}
+
+  /* ---------------- hero ---------------- */
+  .hero{padding:56px 0 26px;text-align:center}
+  .eyebrow{font-family:var(--mono);font-size:11px;letter-spacing:.26em;text-transform:uppercase;
+    color:var(--ui);margin:0 0 10px}
+  .wordmark{font-family:var(--serif);font-style:italic;font-weight:700;line-height:.95;
+    font-size:clamp(68px,13vw,132px);letter-spacing:-.015em;margin:0;color:var(--text)}
+  .wordmark .pt{display:inline-block;width:.34em;height:.34em;vertical-align:baseline;
+    margin-left:.05em;position:relative}
+  .wordmark .pt svg{position:absolute;left:0;bottom:-.04em;width:100%;height:100%;overflow:visible}
+  .gloss{font-family:var(--serif);font-style:italic;color:var(--muted);
+    font-size:clamp(14px,2.4vw,17px);margin:18px auto 0;max-width:560px}
+  .gloss b{font-style:normal;font-family:var(--mono);font-weight:600;font-size:.85em;color:var(--text)}
+  .pitch{font-size:clamp(18px,3vw,22px);line-height:1.5;max-width:620px;margin:22px auto 0;color:var(--text)}
+  .pitch em{font-style:italic}
+  .facts{display:flex;justify-content:center;flex-wrap:wrap;gap:6px 0;margin:18px auto 0;
+    font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+  .facts span{padding:0 12px}
+  .facts span+span{border-left:1.3px solid var(--border)}
+  .cta{display:flex;justify-content:center;align-items:center;gap:22px;margin:30px 0 0;flex-wrap:wrap}
+  .btn{display:inline-flex;align-items:center;gap:9px;font-family:var(--mono);font-size:13.5px;font-weight:600;
+    color:var(--bg);background:var(--graphite);border:1.3px solid var(--graphite);
+    border-radius:var(--sketch-r2);padding:13px 24px;text-decoration:none;
+    box-shadow:var(--shadow);transition:transform .15s ease,box-shadow .15s ease}
+  .btn:hover{transform:translate(-1px,-1px);box-shadow:3px 4px 0 rgba(44,40,34,.12)}
+  .btn:active{transform:translate(1px,1px);box-shadow:1px 1px 0 rgba(44,40,34,.1)}
+  .quiet{font-family:var(--mono);font-size:12px;letter-spacing:.06em;color:var(--muted);
+    text-decoration:underline;text-decoration-style:wavy;text-decoration-color:var(--rule);
+    text-underline-offset:4px;text-decoration-thickness:1px}
+  .quiet:hover{color:var(--text)}
+
+  /* staggered hero rise — one orchestrated load, nothing else moves on its own */
+  .hero>*{animation:rise .7s ease both}
+  .hero>*:nth-child(1){animation-delay:.02s}.hero>*:nth-child(2){animation-delay:.08s}
+  .hero>*:nth-child(3){animation-delay:.14s}.hero>*:nth-child(4){animation-delay:.2s}
+  .hero>*:nth-child(5){animation-delay:.26s}.hero>*:nth-child(6){animation-delay:.32s}
+  .demo-wrap{animation:rise .7s ease .4s both}
+  @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+
+  /* the wordmark device — the Point rests at the end of the word, Parked in its sketched
+     rings, and the graphite line trailing back beneath the letters is the trace it just
+     drew: hand wobble (pencil), one small blip (instrument), pressure fading toward the
+     older end (trail), a final upstroke off the rule to where the pen now sits. */
+  .ring-anim{transform-origin:50% 50%;animation:parkpulse 2.8s ease-in-out infinite}
+  @keyframes parkpulse{0%,100%{transform:scale(1);opacity:.45}50%{transform:scale(1.18);opacity:.2}}
+  /* the trace draws itself once on load, left to right, into the resting Point */
+  .trace-tail{stroke-dasharray:1;animation:tracedraw 1.2s cubic-bezier(.45,0,.3,1) .62s both}
+  @keyframes tracedraw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+
+  /* ---------------- demo embed ---------------- */
+  .demo-wrap{max-width:960px;margin:34px auto 0;padding:0 16px}
+  .paper-frame{background:var(--surface);border:1.3px solid #756e5f;border-radius:var(--sketch-r);
+    box-shadow:var(--shadow);padding:10px}
+  .paper-frame iframe{display:block;width:100%;height:clamp(320px,54vw,540px);border:0;
+    background:var(--surface);border-radius:8px 3px 7px 4px/4px 7px 3px 8px}
+  .paper-frame img{display:block;width:100%;height:auto;
+    border-radius:8px 3px 7px 4px/4px 7px 3px 8px}
+  .figcap{font-family:var(--mono);font-size:10.5px;letter-spacing:.05em;color:var(--muted);
+    text-align:left;padding:9px 6px 2px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+  .figcap b{color:var(--ui);font-weight:600}
+
+  /* ---------------- sections ---------------- */
+  section.block{padding:72px 0 0}
+  .sec-eyebrow{font-family:var(--mono);font-size:11px;letter-spacing:.24em;text-transform:uppercase;
+    color:var(--ui);margin:0 0 8px}
+  .sec-eyebrow::before{content:"— ";color:var(--rule)}
+  h2{font-family:var(--serif);font-weight:700;font-style:italic;font-size:clamp(26px,4.4vw,34px);
+    line-height:1.15;margin:0 0 16px;letter-spacing:-.01em}
+  .prose{font-size:clamp(16px,2.6vw,18px);color:var(--text);max-width:660px}
+  .prose b{font-weight:700}
+  .prose .term{font-family:var(--mono);font-size:.86em;font-weight:600;background:var(--surface-2);
+    padding:1px 5px;border-radius:4px 2px 4px 2px/2px 4px 2px 4px;white-space:nowrap}
+
+  /* legend — three pencil swatches on a paper slip */
+  .legend{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:28px}
+  .lg-item{background:var(--surface);border:1.3px solid var(--border);border-radius:var(--sketch-r);
+    box-shadow:var(--shadow);padding:16px 16px 14px}
+  .lg-item svg{display:block;width:72px;height:36px;overflow:visible;margin-bottom:8px}
+  .lg-item .t{font-family:var(--mono);font-size:12px;font-weight:600;letter-spacing:.06em;
+    text-transform:uppercase;color:var(--text);margin:0 0 4px}
+  .lg-item p{margin:0;font-size:13.5px;color:var(--muted);line-height:1.5}
+
+  /* how it works — ledger entries */
+  .steps{list-style:none;margin:26px 0 0;padding:0;max-width:660px}
+  .steps li{display:grid;grid-template-columns:56px 1fr;gap:16px;padding:20px 0;
+    border-top:1.3px solid var(--border)}
+  .steps li:last-child{border-bottom:1.3px solid var(--border)}
+  .steps .n{font-family:var(--mono);font-size:13px;font-weight:600;color:var(--rule);
+    padding-top:3px;letter-spacing:.06em}
+  .steps h3{font-family:var(--serif);font-style:italic;font-weight:700;font-size:18px;margin:0 0 5px}
+  .steps p{margin:0;font-size:15px;color:var(--muted);line-height:1.55}
+  .steps .term{font-family:var(--mono);font-size:.86em;font-weight:600;background:var(--surface-2);
+    padding:1px 5px;border-radius:4px 2px 4px 2px/2px 4px 2px 4px;white-space:nowrap}
+
+  /* run it — a paper terminal slip */
+  .term-slip{position:relative;background:var(--surface);border:1.3px solid #756e5f;
+    border-radius:var(--sketch-r);box-shadow:var(--shadow);margin-top:30px;max-width:660px}
+  .term-slip .stamp{position:absolute;top:-9px;left:16px;background:var(--surface);
+    font-family:var(--mono);font-size:10px;letter-spacing:.18em;text-transform:uppercase;
+    color:var(--muted);padding:0 8px}
+  .term-slip pre{margin:0;padding:22px 20px 20px;overflow-x:auto;
+    font-family:var(--mono);font-size:13px;line-height:1.9;color:var(--text)}
+  .term-slip .p{color:var(--rule);font-weight:600;user-select:none}
+  .term-slip .c{color:var(--faint)}
+  .term-slip .flag{color:var(--pblue)}
+
+  /* privacy strip — full-bleed band */
+  .privacy{margin-top:80px;background:var(--surface-2);
+    border-top:1.3px solid var(--border);border-bottom:1.3px solid var(--border);
+    padding:44px 22px;text-align:center}
+  .privacy .lock{font-family:var(--mono);font-size:11px;letter-spacing:.26em;
+    text-transform:uppercase;color:var(--muted);margin:0 0 14px}
+  .privacy p.big{font-family:var(--serif);font-style:italic;font-size:clamp(18px,3.4vw,24px);
+    line-height:1.5;max-width:640px;margin:0 auto;color:var(--text)}
+
+  /* footer */
+  footer{padding:34px 22px 46px;max-width:1100px;margin:0 auto;display:flex;
+    align-items:baseline;gap:10px 26px;flex-wrap:wrap;
+    font-family:var(--mono);font-size:11px;letter-spacing:.06em;color:var(--muted)}
+  footer .right{margin-left:auto;display:flex;gap:22px;flex-wrap:wrap}
+  footer a{text-decoration:underline;text-decoration-style:wavy;text-decoration-color:var(--rule);
+    text-underline-offset:4px;text-decoration-thickness:1px}
+  footer a:hover{color:var(--text)}
+
+  @media (max-width:640px){
+    .legend{grid-template-columns:1fr}
+    .steps li{grid-template-columns:40px 1fr;gap:12px}
+    .facts span{padding:0 9px}
+    .paper-frame iframe{height:min(78vw,420px)}
+    section.block{padding:58px 0 0}
+  }
+  @media (prefers-reduced-motion:reduce){
+    html{scroll-behavior:auto}
+    .hero>*,.demo-wrap{animation:none}
+    .ring-anim{animation:none}
+    .trace-tail{animation:none} /* dashoffset rests at 0 — the trace sits fully drawn */
+    .btn{transition:none}
+  }
+</style>
+</head>
+<body>
+
+  <header class="hud">
+    <span class="brand"><b>Trace</b>&ensp;· your working days, drawn in one line</span>
+    <a class="gh" href="https://github.com/itailulu/trace">github ↗</a>
+  </header>
+
+  <main>
+    <section class="hero wrap">
+      <p class="eyebrow">Plotted from your Claude Code transcripts</p>
+
+      <h1 class="wordmark">Trace<span class="pt" aria-hidden="true"><!-- the Point, Parked where the
+        full stop would go — the graphite line beneath the word is the trace it just drew -->
+        <svg viewBox="0 0 32 32">
+          <defs>
+            <linearGradient id="tink" gradientUnits="userSpaceOnUse" x1="-218" y1="0" x2="14" y2="0">
+              <stop offset="0" stop-color="#3a352d" stop-opacity=".18"/>
+              <stop offset=".55" stop-color="#3a352d" stop-opacity=".5"/>
+              <stop offset="1" stop-color="#3a352d" stop-opacity=".85"/>
+            </linearGradient>
+          </defs>
+          <path class="trace-tail" pathLength="1" fill="none" stroke="url(#tink)"
+            stroke-width="1.3" stroke-linecap="butt"
+            d="M-218 40.8 C-198 39.9 -178 41.1 -162 40.3 L-157 40.5 L-153 33.4 L-149 45.6 L-145 40.4
+               C-118 39.6 -92 41 -66 40.2 C-48 39.7 -34 40.9 -21 40.2
+               C-11 39.7 -3 33.5 6 25 C9.5 21.7 11.6 19.9 13 18.7"/>
+          <g class="ring-anim" fill="none" stroke="#3a352d" stroke-width="1.1">
+            <ellipse cx="16" cy="16" rx="12.5" ry="11.6" transform="rotate(-7 16 16)"/>
+            <ellipse cx="16" cy="16" rx="11.8" ry="12.6" transform="rotate(9 16 16)"/>
+          </g>
+          <g fill="none" stroke="#3a352d" stroke-width="1.2" opacity=".55">
+            <ellipse cx="16" cy="16" rx="7.6" ry="7" transform="rotate(-11 16 16)"/>
+            <ellipse cx="16" cy="16" rx="7" ry="7.7" transform="rotate(14 16 16)"/>
+          </g>
+          <circle cx="16" cy="16" r="4.4" fill="#9c4130"/>
+        </svg></span></h1>
+
+      <p class="gloss"><b>trace</b> /treɪs/ <i>n.</i> — 1. the line a moving point leaves behind.
+        2. the drawn record of an instrument. <i>v.</i> — 3. to go over a line again, exactly.</p>
+
+      <p class="pitch">A <em>Replay</em> of your working days: one glowing <em>Point</em> — you —
+        tracing a line through project <em>Lanes</em> as the day scrolls past.</p>
+
+      <p class="facts"><span>deterministic</span><span>no LLM</span><span>100% local</span><span>one HTML file</span></p>
+
+      <div class="cta">
+        <a class="btn" href="https://github.com/itailulu/trace">View on GitHub ↗</a>
+        <a class="quiet" href="#how">how it works ↓</a>
+      </div>
+    </section>
+
+    <!-- REPLAY DEMO EMBED -->
+    <div class="demo-wrap">
+      <figure class="paper-frame" style="margin:0">
+        <iframe src="./demo.html#day=2026-07-06&play=1&loop=1" title="Trace replay demo" loading="lazy"></iframe>
+        <figcaption class="figcap">One real working day — project names anonymized.
+          Drag to pan · Space to pause · ▦ for all days.</figcaption>
+      </figure>
+    </div>
+
+    <section class="block wrap" id="what">
+      <p class="sec-eyebrow">What it is</p>
+      <h2>The line your attention draws.</h2>
+      <div class="prose">
+        <p>Trace reads your Claude Code transcripts and draws each day as a
+          <span class="term">Replay</span>: a single glowing <span class="term">Point</span> — you —
+          leaving its trace through project <span class="term">Lanes</span> while the day scrolls past.
+          Dead hours <span class="term">Park</span> the Point; when parallel sessions of one project
+          interleave, the Lane braids into per-session <span class="term">Threads</span>, and only
+          the strand you are riding draws full-color. Home is the <span class="term">Grid</span> —
+          every day a <span class="term">Day&nbsp;Strip</span> on a shared 00–24 rule, so weeks
+          stack into a rhythm you can read at a glance.</p>
+      </div>
+
+      <div class="legend" aria-label="Legend">
+        <div class="lg-item">
+          <svg viewBox="0 0 72 36" aria-hidden="true">
+            <path d="M2 27.5 C12 26.8 20 24.5 31.8 20.6" fill="none" stroke="#3a352d"
+              stroke-width="1.2" stroke-linecap="butt" opacity=".5"/>
+            <g fill="none" stroke="#3a352d" stroke-width="1" opacity=".4">
+              <ellipse cx="36" cy="18" rx="12.5" ry="11.4" transform="rotate(-7 36 18)"/>
+              <ellipse cx="36" cy="18" rx="11.6" ry="12.4" transform="rotate(10 36 18)"/>
+            </g>
+            <g fill="none" stroke="#3a352d" stroke-width="1.1" opacity=".6">
+              <ellipse cx="36" cy="18" rx="7.4" ry="6.8" transform="rotate(-12 36 18)"/>
+            </g>
+            <circle cx="36" cy="18" r="4.2" fill="#9c4130"/>
+          </svg>
+          <p class="t">The Point</p>
+          <p>You — the pen of the instrument. Always centered while the day scrolls past.
+            It turns white while hopping between Lanes, and Parks through dead time.</p>
+        </div>
+        <div class="lg-item">
+          <svg viewBox="0 0 72 36" aria-hidden="true">
+            <path d="M4 19 Q20 17.4 36 18.6 T68 18.2" fill="none" stroke="#566e9c"
+              stroke-width="8.5" stroke-linecap="butt" opacity=".32"/>
+            <path d="M4 19 Q20 17.4 36 18.6 T68 18.2" fill="none" stroke="#566e9c"
+              stroke-width="4.8" stroke-linecap="butt" opacity=".9"/>
+          </svg>
+          <p class="t">A Lane</p>
+          <p>A project's track, born on first touch of the day and Pruned after idle —
+            it reappears in its slot when the project returns.</p>
+        </div>
+        <div class="lg-item">
+          <svg viewBox="0 0 72 36" aria-hidden="true">
+            <path d="M4 18.6 L16 18.2" fill="none" stroke="#5d7a45" stroke-width="4.8" stroke-linecap="butt" opacity=".9"/>
+            <path d="M56 18.3 L68 18.6" fill="none" stroke="#5d7a45" stroke-width="4.8" stroke-linecap="butt" opacity=".9"/>
+            <path d="M16 18.2 C24 18.2 24 9.5 31 9.3 L42 9.6 C50 9.6 50 18.3 56 18.3" fill="none"
+              stroke="#6b6353" stroke-width="1.1" opacity=".55"/>
+            <path d="M16 18.2 C24 18.2 24 27 31 27.2 L42 26.8 C50 26.8 50 18.3 56 18.3" fill="none"
+              stroke="#6b6353" stroke-width="1.1" opacity=".55"/>
+            <path d="M16 18.2 Q28 17.6 36 18.4 T56 18.3" fill="none" stroke="#5d7a45"
+              stroke-width="2.6" stroke-linecap="butt" opacity=".95"/>
+          </svg>
+          <p class="t">Threads</p>
+          <p>One session each, braiding inside a Lane while parallel sessions interleave —
+            the active strand draws full-color, the rest recede to faint guides.</p>
+        </div>
+      </div>
+
+      <figure class="paper-frame" style="margin:34px 0 0">
+        <img src="./grid.png" width="1400" height="1217" loading="lazy"
+          alt="The Grid: every day is one horizontal strip of colored project segments on a shared
+            00 to 24 hour axis; weekends are tinted and weeks stack, so the working rhythm reads at a glance.">
+        <figcaption class="figcap">The Grid — every day a strip on a shared 00–24 axis, weeks
+          stacked so the rhythm shows. Click any day to drop into its replay.</figcaption>
+      </figure>
+    </section>
+
+    <section class="block wrap" id="how">
+      <p class="sec-eyebrow">How it works</p>
+      <h2>Deterministic, no LLM. Same transcripts, same trace — every time.</h2>
+      <ol class="steps">
+        <li>
+          <span class="n">01</span>
+          <div>
+            <h3>Read — locally.</h3>
+            <p>Trace scans <span class="term">~/.claude/projects/*/*.jsonl</span> on your machine.
+              No network, no account, nothing leaves the disk.</p>
+          </div>
+        </li>
+        <li>
+          <span class="n">02</span>
+          <div>
+            <h3>Only your typed messages count.</h3>
+            <p>A <span class="term">Typed Message</span> is one you physically typed into a session.
+              Agent turns, tool results, and headless runs are excluded — so the line you see
+              is <em>yours</em>, not the agents' churn.</p>
+          </div>
+        </li>
+        <li>
+          <span class="n">03</span>
+          <div>
+            <h3>Segment and braid.</h3>
+            <p>Each day breaks into <span class="term">Focus Segments</span> — a new one on every
+              project switch or idle gap. Dead hours Park the Point; projects with parallel
+              sessions braid their Lane into per-session <span class="term">Threads</span>.</p>
+          </div>
+        </li>
+        <li>
+          <span class="n">04</span>
+          <div>
+            <h3>Render a single file.</h3>
+            <p>Everything is injected into one template and written out as
+              <span class="term">trace.html</span> — a fully self-contained Replay with no
+              dependencies. Open it in any browser; publish the Share-Mode build if you want
+              to send it on.</p>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section class="block wrap" id="run">
+      <p class="sec-eyebrow">Run it</p>
+      <h2>From clone to your first Replay in one minute.</h2>
+      <div class="term-slip">
+        <span class="stamp">python 3.9+ · stdlib only</span>
+        <pre><span class="p">$</span> git clone https://github.com/itailulu/trace.git
+<span class="p">$</span> cd trace
+<span class="p">$</span> python3 build.py       <span class="c"># parse ~/.claude → last 60 days</span>
+<span class="p">$</span> open trace.html        <span class="c"># your Replay</span>
+
+<span class="c"># Share Mode — aliases baked in, safe to send:</span>
+<span class="p">$</span> python3 build.py <span class="flag">--share</span> <span class="flag">--out</span> trace-share.html</pre>
+      </div>
+      <p class="prose" style="margin-top:14px;font-size:14px;color:var(--muted)">
+        Installing with an AI agent? Point it at
+        <a href="https://github.com/itailulu/trace/blob/main/AGENTS.md"><span class="term">AGENTS.md</span></a> — install steps, verification,
+        and the privacy rules, written for agents.</p>
+    </section>
+
+    <section class="privacy">
+      <p class="lock">🔒 private by construction</p>
+      <p class="big">Every trace is drawn on your machine. Nothing is uploaded.
+        Share&nbsp;Mode strips real names before you publish.</p>
+    </section>
+  </main>
+
+  <footer>
+    <span><b style="font-family:var(--serif);font-style:italic;font-size:13px">Trace</b> · MIT license</span>
+    <span>by <a href="https://github.com/itailulu">Itai&nbsp;Lulu&nbsp;Koren</a>
+      · <a href="https://verikal.ai">Verikal&nbsp;↗</a></span>
+    <span class="right">
+      <span>no analytics, no tracking</span>
+      <a href="./llms.txt">llms.txt</a>
+      <a href="https://github.com/itailulu/trace">GitHub ↗</a>
+    </span>
+  </footer>
+
+</body>
+</html>

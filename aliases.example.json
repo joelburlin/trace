@@ -1,0 +1,7 @@
+{
+  "_help": "Copy this file to aliases.json and map YOUR projects. Per project: true = show real name | \"Some Name\" = rename | false = hide/drop entirely | \"auto\" = anonymous Project A/B/... (by activity rank). Unlisted projects default to auto. aliases.json is gitignored — it stays on your machine.",
+  "MyOpenSourceLib": true,
+  "SideProject": "Weekend Thing",
+  "DayJob": "auto",
+  "ClientWork": false
+}

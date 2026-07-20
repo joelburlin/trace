@@ -1,0 +1,20 @@
+# Trace
+
+> Trace replays a person's working days from their local Claude Code transcripts: one
+> glowing Point — the user — tracing a line through project Lanes as each day scrolls
+> past. Deterministic (no LLM), 100% local (no network, no accounts), output is a single
+> self-contained HTML file.
+
+Install: `git clone https://github.com/itailulu/trace.git && cd trace && python3 build.py`
+(Python 3.9+, stdlib only), then open `trace.html`. Renders in the system local timezone;
+pass `--tz America/New_York` for a specific IANA zone.
+
+Privacy: plain builds contain real project names — private to the user's machine. Only
+`--share` builds (`python3 build.py --share`) are safe to publish; `aliases.json` must
+never be committed or uploaded.
+
+## Docs
+
+- [README](https://github.com/itailulu/trace#readme): install, flags, how it works
+- [AGENTS.md](https://github.com/itailulu/trace/blob/main/AGENTS.md): step-by-step
+  install/verify runbook and hard privacy rules, written for AI agents

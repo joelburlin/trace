@@ -106,11 +106,25 @@
     text-underline-offset:4px;text-decoration-thickness:1px}
   .quiet:hover{color:var(--text)}
 
+  /* "works with Claude Code" — a paper compatibility chip; the spark is Claude's mark
+     in its clay orange, the one warm accent allowed to break the graphite palette */
+  .compat-row{margin:20px 0 0}
+  .compat{display:inline-flex;align-items:center;gap:8px;
+    font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;
+    color:var(--muted);text-decoration:none;
+    border:1.3px solid var(--border);border-radius:var(--sketch-r2);
+    padding:7px 15px 6px;background:var(--surface);box-shadow:var(--shadow);
+    transition:transform .15s ease,box-shadow .15s ease,color .15s ease}
+  .compat:hover{color:var(--text);transform:translate(-1px,-1px);box-shadow:3px 4px 0 rgba(44,40,34,.12)}
+  .compat b{font-weight:600;color:var(--text);letter-spacing:.05em}
+  .compat .cc{width:16px;height:16px;display:block;flex:none;margin-top:-1px}
+
   /* staggered hero rise — one orchestrated load, nothing else moves on its own */
   .hero>*{animation:rise .7s ease both}
   .hero>*:nth-child(1){animation-delay:.02s}.hero>*:nth-child(2){animation-delay:.08s}
   .hero>*:nth-child(3){animation-delay:.14s}.hero>*:nth-child(4){animation-delay:.2s}
   .hero>*:nth-child(5){animation-delay:.26s}.hero>*:nth-child(6){animation-delay:.32s}
+  .hero>*:nth-child(7){animation-delay:.38s}
   .demo-wrap{animation:rise .7s ease .4s both}
   @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 
@@ -135,6 +149,11 @@
   .figcap{font-family:var(--mono);font-size:10.5px;letter-spacing:.05em;color:var(--muted);
     text-align:left;padding:9px 6px 2px;display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
   .figcap b{color:var(--ui);font-weight:600}
+  .figcap .openfull{margin-left:auto;align-self:center;text-decoration:none;color:var(--muted);
+    border:1.2px solid var(--border);border-radius:6px 3px 6px 3px/3px 6px 3px 6px;
+    padding:4px 10px;font-size:10px;letter-spacing:.08em;white-space:nowrap;
+    transition:color .15s ease,border-color .15s ease,transform .15s ease}
+  .figcap .openfull:hover{color:var(--text);border-color:#756e5f;transform:translate(-1px,-1px)}
 
   /* ---------------- sections ---------------- */
   section.block{padding:72px 0 0}
@@ -260,6 +279,27 @@
 
       <p class="facts"><span>deterministic</span><span>no LLM</span><span>100% local</span><span>one HTML file</span></p>
 
+      <p class="compat-row">
+        <a class="compat" href="https://claude.com/claude-code">
+          <svg class="cc" viewBox="0 0 32 32" fill="#D97757" aria-hidden="true">
+            <defs><path id="ccray" d="M0 -3.2 C1.5 -6 1.5 -10.5 0 -13.5 C-1.5 -10.5 -1.5 -6 0 -3.2 Z"/></defs>
+            <use href="#ccray" transform="translate(16 16)"/>
+            <use href="#ccray" transform="translate(16 16) rotate(30) scale(1 .68)"/>
+            <use href="#ccray" transform="translate(16 16) rotate(60)"/>
+            <use href="#ccray" transform="translate(16 16) rotate(90) scale(1 .68)"/>
+            <use href="#ccray" transform="translate(16 16) rotate(120)"/>
+            <use href="#ccray" transform="translate(16 16) rotate(150) scale(1 .68)"/>
+            <use href="#ccray" transform="translate(16 16) rotate(180)"/>
+            <use href="#ccray" transform="translate(16 16) rotate(210) scale(1 .68)"/>
+            <use href="#ccray" transform="translate(16 16) rotate(240)"/>
+            <use href="#ccray" transform="translate(16 16) rotate(270) scale(1 .68)"/>
+            <use href="#ccray" transform="translate(16 16) rotate(300)"/>
+            <use href="#ccray" transform="translate(16 16) rotate(330) scale(1 .68)"/>
+          </svg>
+          Works with <b>Claude&nbsp;Code</b>
+        </a>
+      </p>
+
       <div class="cta">
         <a class="btn" href="https://github.com/itailulu/trace">View on GitHub ↗</a>
         <a class="quiet" href="#how">how it works ↓</a>
@@ -271,7 +311,8 @@
       <figure class="paper-frame" style="margin:0">
         <iframe src="./demo.html#day=2026-07-06&play=1&loop=1" title="Trace replay demo" loading="lazy"></iframe>
         <figcaption class="figcap">One real working day — project names anonymized.
-          Drag to pan · Space to pause · ▦ for all days.</figcaption>
+          Drag to pan · Space to pause · ▦ for all days.
+          <a class="openfull" href="./demo.html#day=2026-07-06&amp;play=1" target="_blank" rel="noopener">Open full page ↗</a></figcaption>
       </figure>
     </div>
 

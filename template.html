@@ -680,7 +680,7 @@ const mo=new MutationObserver(()=>{ refreshColors();
 mo.observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
 loadStream();
 gridResize(); gridRender();
-gcv.scrollIntoView({block:"end"});                       // land on the most recent days
+if(window.self===window.top)gcv.scrollIntoView({block:"end"}); // land on recent days — skip when embedded (scrollIntoView would scroll the parent page down to the iframe)
 // deep-link: #day=YYYY-MM-DD[&play=1][&loop=1] — auto-open (and optionally play/loop) one day
 (function(){
   const h=new URLSearchParams(location.hash.replace(/^#/,""));

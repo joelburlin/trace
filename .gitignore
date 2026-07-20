@@ -1,5 +1,8 @@
 trace.html
 trace-*.html
+dashboard.html
+dashboard-*.html
+dash-*.html
 _*.cjs
 shot_*.png
 aliases.json

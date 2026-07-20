@@ -34,8 +34,31 @@ python3 build.py --min-dwell 3   # smoothing: absorb switches shorter than N min
 python3 build.py --sources typed,queued,sdk   # include headless runs (default excludes them)
 python3 build.py --tz America/New_York        # render in a specific timezone (default: system local)
 python3 build.py --share --out trace-share.html   # Share Mode: bake aliases.json in (see below)
+python3 build.py --no-dashboard  # Replay only, skip the Dashboard page
 open trace.html
+open dashboard.html
 ```
+
+## Dashboard (`dashboard.html`)
+
+Every build also writes a Dashboard: the same days rolled up per project into **tracked time**
+and **tokens**, filterable by Today / Yesterday / Last 7 / Last 30 / All / a custom range.
+
+Two things it deliberately does *not* do:
+
+- **Tracked time is not wall clock.** It's Focus Segment time — the same measure the Replay
+  draws — so a session you replied to three hours later counts the reply, not the wait. That
+  makes it a floor on effort, not a timesheet. It's also sensitive to `--gap`: raising the idle
+  gap folds longer agent-runs into the surrounding segment. If you work in long agentic
+  stretches, try `--gap 30`.
+- **Tokens are not a bill.** Fresh input + output are totalled as "Tokens"; cache reads and
+  writes are shown apart because they bill at different rates — on a typical Claude Code week
+  cache reads are ~95% of raw token volume, so folding them in would inflate the headline
+  roughly 100×. No prices are hardcoded, so nothing here goes stale when rates change.
+
+Unlike the Replay, tokens count **agent and subagent turns**, not just what you typed — the
+work costs what the agent spends, not what you type. A plain `dashboard.html` contains real
+project names; `--share` scrubs it exactly like the Replay.
 
 ## Share Mode (`aliases.json` + `--share`)
 
@@ -102,8 +125,9 @@ dropped projects' data is excluded entirely.
 
 - `build.py` — parser + generator
 - `template.html` — the visualization (pencil-styled stream; reads injected `window.__DATA__`)
+- `dashboard.template.html` — the Dashboard page (tracked time + tokens per project)
 - `aliases.json` — Share Mode map (real name → public label / drop; gitignored — see
   `aliases.example.json`)
-- `trace*.html` — generated outputs (gitignored; regenerate any time)
+- `trace*.html`, `dashboard*.html` — generated outputs (gitignored; regenerate any time)
 - `AGENTS.md` — install/verify runbook for AI agents
 - `site/` — the project homepage + anonymized live demo

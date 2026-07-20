@@ -7,10 +7,16 @@ Deterministic (no LLM): reads ~/.claude/projects/*/*.jsonl, treats each message 
 as activity, and builds per-day focus segments — a new segment starts whenever the project (cwd)
 changes or there's an idle gap longer than --gap. Injects the result into template.html → trace.html.
 
+Also emits a Dashboard (dashboard.html): the same days rolled up per project into tracked time
+and tokens billed, filterable by period. Tracked time is Focus Segment time, not wall clock —
+it measures when you were actually at the keyboard, so a session you replied to hours later
+counts the reply, not the wait.
+
     python3 build.py                 # last --days days
     python3 build.py --days 30       # custom window
     python3 build.py --gap 15        # custom idle-gap (minutes)
     python3 build.py --sources typed,queued,sdk   # include headless runs
+    python3 build.py --no-dashboard  # Replay only
 """
 import argparse, glob, json, os, sys, time
 from datetime import datetime, timezone
@@ -55,6 +61,21 @@ def label_of(slug):
     return slug.upper() if len(slug) <= 3 else slug[:1].upper() + slug[1:]
 
 
+def transcript_files(days_back):
+    """Transcript paths touched inside the window, deduped by basename.
+
+    A session can exist in both the archive and the live tree; keeping one path per basename
+    stops the same messages being counted twice (which would silently inflate token totals)."""
+    cutoff = time.time() - (days_back + 2) * 86400
+    files = {}  # basename -> path (prefer live over archive)
+    for root in (ARCHIVE, LIVE):
+        for f in glob.glob(os.path.join(root, "*", "*.jsonl")):
+            if os.path.getmtime(f) < cutoff:
+                continue
+            files[os.path.basename(f)] = f  # LIVE iterated last → wins on collision
+    return list(files.values())
+
+
 def gather_events(days_back, sources, tz):
     """Return [(local datetime, project label, sessionId, gitBranch)] for MESSAGES YOU TYPED.
 
@@ -63,15 +84,8 @@ def gather_events(days_back, sources, tz):
       - NOT a tool result (`toolUseResult`), NOT injected meta (`isMeta`), NOT a subagent
       - excludes `sdk`/`system` promptSource = headless `claude -p`, agents, hook injections
     So the point traces where *you* were, not where the agents were."""
-    cutoff = time.time() - (days_back + 2) * 86400
-    files = {}  # basename -> path (prefer live over archive)
-    for root in (ARCHIVE, LIVE):
-        for f in glob.glob(os.path.join(root, "*", "*.jsonl")):
-            if os.path.getmtime(f) < cutoff:
-                continue
-            files[os.path.basename(f)] = f  # LIVE iterated last → wins on collision
     events = []
-    for path in files.values():
+    for path in transcript_files(days_back):
         try:
             fh = open(path, "r", encoding="utf-8")
         except OSError:
@@ -102,6 +116,68 @@ def gather_events(days_back, sources, tz):
                     continue
                 events.append((dt, project_of(cwd), d.get("sessionId") or "", d.get("gitBranch") or ""))
     return events
+
+
+def gather_usage(days_back, tz):
+    """Return {(date, project label): counters} of MODEL TOKENS BILLED, for the Dashboard.
+
+    This is deliberately the *inverse* of gather_events' filter, and the distinction matters:
+    a Focus Segment answers "where was the person?", so it admits only typed messages. Tokens
+    answer "what did the work cost?", which is spent almost entirely by the agent — inside
+    sidechains, tool loops, and headless runs the focus filter throws away. Counting tokens
+    with the focus filter would report near-zero, so here we take every assistant turn:
+      - type == 'assistant' carrying `message.usage`
+      - INCLUDING `isSidechain` (subagent turns bill to the project that spawned them)
+      - excluding the `<synthetic>` model (client-generated error turns, never billed)
+      - deduped by message `uuid`; a resumed or forked session replays earlier turns into a
+        new file, and without this their tokens would be counted once per copy
+
+    Cache fields are kept separate rather than folded into input: cache reads and cache writes
+    are billed at different rates from fresh input, so summing them would misstate the cost.
+    """
+    per = {}
+    seen = set()
+    for path in transcript_files(days_back):
+        try:
+            fh = open(path, "r", encoding="utf-8")
+        except OSError:
+            continue
+        with fh:
+            for line in fh:
+                if '"usage"' not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if d.get("type") != "assistant":
+                    continue
+                msg = d.get("message") or {}
+                u = msg.get("usage")
+                if not isinstance(u, dict) or msg.get("model") == "<synthetic>":
+                    continue
+                uid = d.get("uuid")
+                if uid:
+                    if uid in seen:
+                        continue
+                    seen.add(uid)
+                ts, cwd = d.get("timestamp"), d.get("cwd")
+                if not ts or not cwd:
+                    continue
+                try:
+                    dt = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(tz)
+                except ValueError:
+                    continue
+                k = (dt.date(), label_of(project_of(cwd)))
+                c = per.setdefault(k, {"in": 0, "out": 0, "cr": 0, "cc": 0, "turns": 0})
+                # top-level usage is already the whole turn — `usage.iterations` re-states the
+                # same numbers per step, so summing those instead would double count
+                c["in"] += int(u.get("input_tokens") or 0)
+                c["out"] += int(u.get("output_tokens") or 0)
+                c["cr"] += int(u.get("cache_read_input_tokens") or 0)
+                c["cc"] += int(u.get("cache_creation_input_tokens") or 0)
+                c["turns"] += 1
+    return per
 
 
 def coalesce(segs, min_dwell):
@@ -214,9 +290,23 @@ def build_days(events, idle_gap, min_dwell):
             s["e"] = round(max(s["e"], s["s"] + 1.0), 2)
             s["s"] = round(s["s"], 2)
             activity[s["p"]] = activity.get(s["p"], 0) + (s["e"] - s["s"])
+        # Dashboard rollup. Minutes come from the coalesced Focus Segments, so the Dashboard
+        # and the Replay always agree on how long a day was. Typed counts come from the raw
+        # events instead — a project whose blips were all absorbed by --min-dwell keeps its
+        # real message count while showing 0 tracked minutes, which is the honest reading.
+        st, sess = {}, {}
+        for s in segs:
+            st.setdefault(s["p"], {"m": 0.0, "typed": 0, "sess": 0})["m"] += s["e"] - s["s"]
+        for m, p, sid, _ in evs:
+            st.setdefault(p, {"m": 0.0, "typed": 0, "sess": 0})["typed"] += 1
+            sess.setdefault(p, set()).add(sid)
+        for p, r in st.items():
+            r["m"] = round(r["m"], 2)
+            r["sess"] = len(sess.get(p, ()))
         day = {"date": date.isoformat(),
                "label": date.strftime("%a %b %d"),
-               "act": segs}
+               "act": segs,
+               "st": st}
         th, swp = build_threads(evs, idle_gap)
         if th:
             day["th"] = th
@@ -250,6 +340,11 @@ def main():
     ap.add_argument("--sources", default="typed,queued",
                     help="which promptSources count as 'me' (comma list). "
                          "add 'sdk' to include headless runs, 'system' for injected prompts")
+    ap.add_argument("--dashboard-template", default="dashboard.template.html",
+                    help="template for the Dashboard page")
+    ap.add_argument("--dashboard-out", default="dashboard.html", help="Dashboard output file")
+    ap.add_argument("--no-dashboard", action="store_true",
+                    help="skip the Dashboard page (build only the Replay)")
     args = ap.parse_args()
 
     sources = set(s.strip() for s in args.sources.split(",") if s.strip())
@@ -261,6 +356,16 @@ def main():
     if not events:
         sys.exit("No typed messages found — check --sources / that ~/.claude/projects is populated.")
     days, activity, raw_total = build_days(events, args.gap, args.min_dwell)
+
+    # Fold token counts onto the (day, project) cells the focus pass already found. Tokens
+    # billed to a project on a day the person never typed in it (a cron or headless run) are
+    # left out rather than inventing a Lane the Replay never shows — `orphan` reports how much
+    # that was, so the omission is visible instead of silent.
+    usage = {(d.isoformat(), p): c for (d, p), c in gather_usage(args.days, tz).items()}
+    for d in days:
+        for p, row in d["st"].items():
+            row.update(usage.pop((d["date"], p), {}))
+    orphan = sum(c["in"] + c["out"] + c["cr"] + c["cc"] for c in usage.values())
 
     # Alias Map (Share Mode): every project resolves to a public label.
     amap = {}
@@ -287,6 +392,14 @@ def main():
     if args.share:   # bake: relabel everything, drop dropped, replace branch labels with id stubs
         for d in days:
             d["act"] = [dict(s, p=alias[s["p"]]) for s in d["act"] if s["p"] not in drop]
+            st2 = {}   # two real projects can share one alias — merge their counters, don't clobber
+            for p, row in d["st"].items():
+                if p in drop:
+                    continue
+                tgt = st2.setdefault(alias[p], {})
+                for k, v in row.items():
+                    tgt[k] = round(tgt.get(k, 0) + v, 2)
+            d["st"] = st2
             if "th" in d:
                 th2, sw2 = {}, {}
                 for p, tl in d["th"].items():
@@ -320,7 +433,9 @@ def main():
         "projects": colors,
         "alias": alias,
         "share": bool(args.share),
-        "days": days,
+        # `st` is the Dashboard's rollup; the Replay never reads it, so it stays out of
+        # trace.html and that output is byte-identical to a build without this feature
+        "days": [{k: v for k, v in d.items() if k != "st"} for d in days],
     }
     seg_final = sum(len(d["act"]) for d in days)
 
@@ -329,6 +444,26 @@ def main():
     out_path = os.path.join(HERE, args.out)
     open(out_path, "w", encoding="utf-8").write(out)
 
+    dash_path = None
+    if not args.no_dashboard:
+        # The Dashboard only needs the per-day rollup — dropping act/th/swp keeps the page
+        # small, and means Share Mode has one less real-name-bearing field to scrub.
+        dash = {"range": data["range"], "gap": args.gap, "min_dwell": args.min_dwell,
+                "generated": datetime.now(tz).date().isoformat(),
+                "tz": str(getattr(tz, "key", tz)),
+                "projects": colors, "alias": alias, "share": bool(args.share),
+                "days": [{"date": d["date"], "label": d["label"], "st": d["st"]} for d in days]}
+        try:
+            dtpl = open(os.path.join(HERE, args.dashboard_template), encoding="utf-8").read()
+        except OSError:
+            sys.exit(f"missing dashboard template: {args.dashboard_template}")
+        dash_path = os.path.join(HERE, args.dashboard_out)
+        open(dash_path, "w", encoding="utf-8").write(
+            dtpl.replace("__DATA_JSON__", json.dumps(dash, ensure_ascii=False)))
+
+    # fresh input+output only — cache dwarfs both in volume but not in cost
+    tok = sum(v.get(k, 0) for d in days for v in d["st"].values() for k in ("in", "out"))
+    cache = sum(v.get(k, 0) for d in days for v in d["st"].values() for k in ("cr", "cc"))
     braided = sum(1 for d in days if d.get("th"))
     print(f"✓ {len(days)} days · {len(colors)} projects · {seg_final} focus-segments "
           f"(from {raw_total} raw, min-dwell {args.min_dwell}m) · "
@@ -337,6 +472,10 @@ def main():
     print(f"  range: {data['range']}")
     print(f"  projects (by time): " + ", ".join(sorted(activity, key=lambda p:-activity[p])[:12]))
     print(f"  → {out_path}")
+    if dash_path:
+        print(f"  tokens: {tok/1e6:.1f}M in+out · {cache/1e6:.0f}M cache"
+              + (f" · {orphan/1e6:.0f}M outside tracked focus (not shown)" if orphan else ""))
+        print(f"  → {dash_path}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trace — Dashboard</title>
+<style>
+  /* Same graphite-on-chart-paper language as the Replay, held to a reading layout:
+     no animation, no canvas — the Dashboard is meant to be scanned, not watched. */
+  :root{
+    color-scheme:light;
+    --bg:#f5f0e3; --surface:#faf6ea; --surface-2:#efe8d6; --border:#d3c9b2;
+    --text:#2c2822; --muted:#6b6353; --faint:#9c9280; --ui:#9c4130; --idle:#a89d88;
+    --rule:#b3624f; --graphite:#3a352d;
+    --shadow:2px 3px 0 rgba(44,40,34,.08);
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+    --serif:"Iowan Old Style","Palatino Linotype",Palatino,Charter,Georgia,"Times New Roman",serif;
+    --paper-grid:
+      repeating-linear-gradient(0deg, rgba(179,98,79,.075) 0 1px, transparent 1px 45px),
+      repeating-linear-gradient(90deg, rgba(179,98,79,.075) 0 1px, transparent 1px 45px),
+      repeating-linear-gradient(0deg, rgba(179,98,79,.045) 0 1px, transparent 1px 9px),
+      repeating-linear-gradient(90deg, rgba(179,98,79,.045) 0 1px, transparent 1px 9px),
+      linear-gradient(180deg,#f6f1e6 0%,#f3edde 100%);
+  }
+  *{box-sizing:border-box}
+  ::selection{background:#e7d9bd}
+  body{margin:0;background-color:var(--bg);background-image:var(--paper-grid);
+    background-attachment:fixed;color:var(--text);font-family:var(--serif);line-height:1.5;
+    -webkit-font-smoothing:antialiased}
+  body::after{content:"";position:fixed;inset:0;z-index:70;pointer-events:none;opacity:.05;
+    mix-blend-mode:multiply;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23g)'/%3E%3C/svg%3E")}
+
+  .wrap{max-width:1080px;margin:0 auto;padding:26px 20px 64px}
+  header{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+  .brand{font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
+  .brand b{font-family:var(--serif);font-style:italic;font-weight:700;font-size:17px;
+    letter-spacing:.01em;text-transform:none;color:var(--text)}
+  .range{font-family:var(--mono);font-size:11px;color:var(--faint);margin-left:auto}
+
+  .bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:20px}
+  .btn{font-family:var(--mono);font-size:12px;color:var(--muted);
+    background:rgba(250,246,234,.92);border:1.3px solid #8a8270;
+    border-radius:10px 4px 9px 5px/5px 9px 4px 10px;padding:6px 12px;cursor:pointer}
+  .btn:hover{color:var(--text);border-color:var(--graphite)}
+  .btn[aria-pressed="true"]{color:var(--bg);background:var(--graphite);border-color:var(--graphite)}
+  .btn:focus-visible{outline:2px solid var(--ui);outline-offset:2px}
+  .custom{display:none;align-items:center;gap:6px;font-family:var(--mono);font-size:12px;color:var(--muted)}
+  .custom.on{display:flex}
+  .custom input{font-family:var(--mono);font-size:12px;padding:5px 7px;color:var(--text);
+    background:var(--surface);border:1.3px solid #8a8270;border-radius:7px 3px 6px 4px/4px 6px 3px 7px}
+
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:26px}
+  .tile{background:var(--surface);border:1.3px solid var(--border);box-shadow:var(--shadow);
+    border-radius:12px 5px 11px 6px/6px 11px 5px 12px;padding:13px 15px}
+  .tile .k{font-family:var(--mono);font-size:10px;letter-spacing:.13em;text-transform:uppercase;color:var(--faint)}
+  .tile .v{font-size:27px;font-weight:700;letter-spacing:-.01em;margin-top:3px}
+  .tile .s{font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+
+  h2{font-size:13px;font-family:var(--mono);font-weight:400;letter-spacing:.13em;
+    text-transform:uppercase;color:var(--muted);margin:0 0 10px}
+  .card{background:var(--surface);border:1.3px solid var(--border);box-shadow:var(--shadow);
+    border-radius:12px 5px 11px 6px/6px 11px 5px 12px;padding:6px 4px;overflow-x:auto}
+  table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:12px}
+  th{text-align:right;font-weight:400;font-size:10px;letter-spacing:.1em;text-transform:uppercase;
+    color:var(--faint);padding:9px 12px;border-bottom:1.3px solid var(--border);white-space:nowrap;
+    cursor:pointer;user-select:none}
+  th:first-child{text-align:left}
+  th[aria-sort]{color:var(--ui)}
+  td{text-align:right;padding:8px 12px;border-bottom:1px solid rgba(211,201,178,.5);white-space:nowrap}
+  td:first-child{text-align:left;font-family:var(--serif);font-size:14px}
+  tr:last-child td{border-bottom:0}
+  tbody tr:hover{background:rgba(211,201,178,.22)}
+  .sw{display:inline-block;width:11px;height:11px;border-radius:3px;margin-right:8px;
+    vertical-align:-1px;transform:rotate(-3deg)}
+  .barcell{width:120px}
+  .meter{height:7px;background:var(--surface-2);border-radius:4px;overflow:hidden}
+  .meter i{display:block;height:100%;border-radius:4px}
+  .dim{color:var(--faint)}
+  .empty{padding:34px 16px;text-align:center;color:var(--muted);font-family:var(--mono);font-size:12px}
+  footer{margin-top:22px;font-family:var(--mono);font-size:10.5px;color:var(--faint);line-height:1.7}
+  a{color:var(--ui)}
+  @media (max-width:640px){ .barcell{display:none} .tile .v{font-size:22px} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">Trace <b>Dashboard</b></div>
+    <div class="range" id="range"></div>
+  </header>
+
+  <div class="bar" role="group" aria-label="Period">
+    <button class="btn" data-p="today">Today</button>
+    <button class="btn" data-p="yesterday">Yesterday</button>
+    <button class="btn" data-p="7">Last 7 days</button>
+    <button class="btn" data-p="30">Last 30 days</button>
+    <button class="btn" data-p="all">All</button>
+    <button class="btn" data-p="custom">Custom…</button>
+    <span class="custom" id="custom">
+      <input type="date" id="from" aria-label="From date">
+      <span>→</span>
+      <input type="date" id="to" aria-label="To date">
+    </span>
+  </div>
+
+  <div class="tiles" id="tiles"></div>
+
+  <h2>By project</h2>
+  <div class="card">
+    <table>
+      <thead><tr>
+        <th data-s="p">Project</th>
+        <th data-s="m">Tracked</th>
+        <th class="barcell">Share</th>
+        <th data-s="typed">Msgs</th>
+        <th data-s="sess">Sessions</th>
+        <th data-s="tok">Tokens</th>
+        <th data-s="out">Output</th>
+        <th data-s="cache">Cache</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" hidden>No tracked activity in this period.</div>
+  </div>
+
+  <footer id="foot"></footer>
+</div>
+
+<script>
+const DATA = __DATA_JSON__;
+
+/* Tracked time is Focus Segment time (see build.py), so it agrees with the Replay and never
+   counts the hours a session sat waiting for a reply. Tokens include agent + subagent turns,
+   which is why token totals dwarf what a "typed message" count would suggest. */
+
+const $ = s => document.querySelector(s);
+const TOKF = ["in", "out", "cr", "cc"];
+
+const fmtDur = m => {
+  if (!m) return "—";
+  const h = Math.floor(m / 60), r = Math.round(m % 60);
+  return h ? `${h}h ${String(r).padStart(2, "0")}m` : `${r}m`;
+};
+const fmtNum = n => !n ? "—" : n >= 1e9 ? (n / 1e9).toFixed(2) + "B"
+  : n >= 1e6 ? (n / 1e6).toFixed(1) + "M"
+  : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n);
+
+// Local calendar date as YYYY-MM-DD. Date strings in DATA were bucketed in DATA.tz at build
+// time; if the viewer sits in another zone, "today" can differ by a day — the footer says so.
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const shift = n => { const d = new Date(); d.setDate(d.getDate() + n); return iso(d); };
+
+let period = "7", sortKey = "m", sortDir = -1;
+
+function bounds() {
+  if (period === "today") return [shift(0), shift(0)];
+  if (period === "yesterday") return [shift(-1), shift(-1)];
+  if (period === "all") return ["0000-01-01", "9999-12-31"];
+  if (period === "custom") return [$("#from").value || "0000-01-01", $("#to").value || "9999-12-31"];
+  return [shift(-(parseInt(period, 10) - 1)), shift(0)];   // last N days, today inclusive
+}
+
+function aggregate() {
+  const [lo, hi] = bounds();
+  const per = new Map();
+  let days = 0;
+  for (const d of DATA.days) {
+    if (d.date < lo || d.date > hi) continue;
+    let touched = false;
+    for (const [p, r] of Object.entries(d.st)) {
+      touched = true;
+      const a = per.get(p) || { p, m: 0, typed: 0, sess: 0, in: 0, out: 0, cr: 0, cc: 0 };
+      a.m += r.m || 0; a.typed += r.typed || 0; a.sess += r.sess || 0;
+      for (const k of TOKF) a[k] += r[k] || 0;
+      per.set(p, a);
+    }
+    if (touched) days++;
+  }
+  const rows = [...per.values()];
+  // "Tokens" means fresh input + output. Cache reads are ~95% of raw volume but bill at a
+  // fraction of the input rate, so folding them in would report a number ~100x the real work.
+  for (const r of rows) { r.tok = r.in + r.out; r.cache = r.cr + r.cc; }
+  return { rows, days };
+}
+
+function render() {
+  const { rows, days } = aggregate();
+  const totM = rows.reduce((s, r) => s + r.m, 0);
+  const tot = k => rows.reduce((s, r) => s + r[k], 0);
+
+  $("#tiles").innerHTML = [
+    ["Tracked time", fmtDur(totM), days ? `over ${days} active day${days > 1 ? "s" : ""}` : "no activity"],
+    ["Projects", String(rows.length), rows.length ? "touched in period" : "—"],
+    ["Typed messages", fmtNum(tot("typed")), `${fmtNum(tot("sess"))} sessions`],
+    ["Tokens", fmtNum(tot("tok")), `${fmtNum(tot("in"))} in · ${fmtNum(tot("out"))} out`],
+    ["Cache", fmtNum(tot("cache")), `${fmtNum(tot("cr"))} read · ${fmtNum(tot("cc"))} written`],
+    ["Avg / active day", days ? fmtDur(totM / days) : "—", days ? `${fmtNum(tot("tok") / days)} tokens` : "—"],
+  ].map(([k, v, s]) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join("");
+
+  rows.sort((a, b) => sortKey === "p"
+    ? sortDir * a.p.localeCompare(b.p)
+    : sortDir * ((a[sortKey] || 0) - (b[sortKey] || 0)));
+
+  $("#empty").hidden = rows.length > 0;
+  $("#rows").innerHTML = rows.map(r => {
+    const pct = totM ? (r.m / totM * 100) : 0;
+    const c = DATA.projects[r.p] || "#9c9280";
+    return `<tr>
+      <td><span class="sw" style="background:${c}"></span>${esc(r.p)}</td>
+      <td>${fmtDur(r.m)}</td>
+      <td class="barcell"><div class="meter" title="${pct.toFixed(1)}% of tracked time">
+        <i style="width:${pct.toFixed(1)}%;background:${c}"></i></div></td>
+      <td>${fmtNum(r.typed)}</td>
+      <td class="dim">${fmtNum(r.sess)}</td>
+      <td>${fmtNum(r.tok)}</td>
+      <td class="dim">${fmtNum(r.out)}</td>
+      <td class="dim">${fmtNum(r.cache)}</td>
+    </tr>`;
+  }).join("");
+
+  document.querySelectorAll("th[data-s]").forEach(th => {
+    if (th.dataset.s === sortKey) th.setAttribute("aria-sort", sortDir < 0 ? "descending" : "ascending");
+    else th.removeAttribute("aria-sort");
+  });
+}
+
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+document.querySelectorAll(".bar .btn").forEach(b => b.onclick = () => {
+  period = b.dataset.p;
+  document.querySelectorAll(".bar .btn").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  $("#custom").classList.toggle("on", period === "custom");
+  render();
+});
+document.querySelectorAll("th[data-s]").forEach(th => th.onclick = () => {
+  const k = th.dataset.s;
+  if (k === sortKey) sortDir = -sortDir; else { sortKey = k; sortDir = k === "p" ? 1 : -1; }
+  render();
+});
+$("#from").onchange = $("#to").onchange = render;
+
+(function init() {
+  const all = DATA.days.map(d => d.date).sort();
+  $("#from").value = all[0] || ""; $("#to").value = all[all.length - 1] || "";
+  $("#range").textContent = DATA.range;
+  $("#foot").innerHTML =
+    `Tracked time = Focus Segment time (idle gap ${DATA.gap}m, min-dwell ${DATA.min_dwell}m) — keyboard time, not wall clock.<br>`
+    + `Tokens = fresh input + output, across agent and subagent turns. Cache is listed apart because it bills at a different rate.<br>`
+    + `Days bucketed in ${esc(DATA.tz)} · built ${esc(DATA.generated)}`
+    + (DATA.share ? " · <b>Share Mode</b> — project names are aliases." : "");
+  document.querySelector('.bar .btn[data-p="7"]').click();
+})();
+</script>
+</body>
+</html>

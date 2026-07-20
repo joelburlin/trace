@@ -43,11 +43,13 @@ zone). No source edit needed.
 
 - `aliases.json` contains the user's **real project names**. It is gitignored — never
   commit it, never upload it, never paste its contents anywhere.
-- A plain build (`trace.html`) contains real project and git-branch names. Treat it as a
-  private file: don't publish, attach, or screenshot it outside the user's machine.
-- The **only** artifact safe to share is a `--share` build:
-  `python3 build.py --share --out trace-share.html` — aliases are baked in, dropped
-  projects are excluded from the data entirely.
+- A plain build (`trace.html`, `dashboard.html`) contains real project and git-branch names.
+  Treat both as private files: don't publish, attach, or screenshot them outside the user's
+  machine. The Dashboard additionally exposes token volumes per project.
+- The **only** artifacts safe to share are `--share` builds:
+  `python3 build.py --share --out trace-share.html --dashboard-out dashboard-share.html` —
+  aliases are baked in, dropped projects are excluded from the data entirely. `--share`
+  scrubs the Dashboard's per-project rollup the same way it scrubs the Replay's lanes.
 - The in-viewer **🔒 Private** toggle is a visual preview only — the underlying file still
   contains real names. Never rely on it for sharing.
 
@@ -64,11 +66,15 @@ zone). No source edit needed.
 | `--aliases FILE` | `aliases.json` | alternate alias map |
 | `--template FILE` | `template.html` | visual variant template |
 | `--out FILE` | `trace.html` | output path |
+| `--no-dashboard` | off | skip the Dashboard page (build only the Replay) |
+| `--dashboard-template FILE` | `dashboard.template.html` | Dashboard template |
+| `--dashboard-out FILE` | `dashboard.html` | Dashboard output path |
 
 ## Repo map
 
 - `build.py` — parser + generator (the whole pipeline)
 - `template.html` — the visualization; `build.py` injects data into it
+- `dashboard.template.html` — the Dashboard page (tracked time + tokens per project)
 - `CONTEXT.md` — the project's language (Point, Lane, Thread, …); use these terms
 - `docs/adr/` — architecture decisions
 - `site/` — homepage + anonymized demo (`site/demo.html` is a `--share` build)

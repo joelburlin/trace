@@ -81,6 +81,12 @@ Unlike the Replay, tokens and Claude time count **agent and subagent turns**, no
 typed. A plain `dashboard.html` contains real project names; `--share` scrubs it exactly like
 the Replay.
 
+The two pages link to each other — **Dashboard →** in the Replay's HUD, **← Replay** in the
+Dashboard's header — by filename, so a `--share` pair cross-links to each other rather than
+back to your private builds. The Dashboard carries the same **🔒 Private** toggle as the
+Replay, with the same caveat: it swaps names for their aliases on screen only, and the file
+still contains the real ones. Send a `--share` build, never a toggled one.
+
 ## Share Mode (`aliases.json` + `--share`)
 
 **Setup:** copy `aliases.example.json` → `aliases.json` (it's gitignored — your real project

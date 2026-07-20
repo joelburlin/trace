@@ -123,6 +123,7 @@
   <div class="hud">
     <span class="brand"><b>Trace</b> <span style="opacity:.55">— stream</span> · <span id="rangetag"></span></span>
     <div class="legend" id="legend"></div>
+    <a class="hbtn" id="todash" href="#" style="text-decoration:none" title="Time and tokens per project">Dashboard →</a>
     <button class="hbtn tog" id="priv" aria-pressed="false" title="Preview with project names hidden">🔒 Private</button>
     <button class="hbtn" id="infobtn" title="What am I looking at?">ⓘ</button>
   </div>
@@ -641,6 +642,8 @@ document.getElementById("priv").addEventListener("click",e=>{ privateMode=!priva
   e.currentTarget.classList.toggle("on",privateMode); e.currentTarget.setAttribute("aria-pressed",privateMode);
   buildLegend(); if(!gridEl.hidden)gridRender(); if(!dayEl.hidden)render(); });
 if(DATA.share)document.getElementById("priv").style.display="none";   // baked builds have nothing to reveal
+const dashEl=document.getElementById("todash");                       // hidden when --no-dashboard wrote no page
+if(DATA.dashboard)dashEl.href=DATA.dashboard; else dashEl.style.display="none";
 
 const infoEl=document.getElementById("info");
 function togglePanel(el,btn){ const show=el.hasAttribute("hidden");

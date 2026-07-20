@@ -498,8 +498,11 @@ def main():
         "projects": colors,
         "alias": alias,
         "share": bool(args.share),
+        # cross-link target, by basename so the two files sit side by side wherever they land.
+        # Empty with --no-dashboard, and the Replay then hides the link entirely.
+        "dashboard": "" if args.no_dashboard else os.path.basename(args.dashboard_out),
         # `st` is the Dashboard's rollup; the Replay never reads it, so it stays out of
-        # trace.html and that output is byte-identical to a build without this feature
+        # trace.html — that payload is otherwise unchanged by this feature
         "days": [{k: v for k, v in d.items() if k != "st"} for d in days],
     }
     seg_final = sum(len(d["act"]) for d in days)
@@ -517,6 +520,7 @@ def main():
                 "offtime": args.offtime,
                 "generated": datetime.now(tz).date().isoformat(),
                 "tz": str(getattr(tz, "key", tz)),
+                "replay": os.path.basename(args.out),
                 "projects": colors, "alias": alias, "share": bool(args.share),
                 "days": [{"date": d["date"], "label": d["label"], "st": d["st"]} for d in days]}
         try:

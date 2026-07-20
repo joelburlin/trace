@@ -50,8 +50,11 @@ zone). No source edit needed.
   `python3 build.py --share --out trace-share.html --dashboard-out dashboard-share.html` —
   aliases are baked in, dropped projects are excluded from the data entirely. `--share`
   scrubs the Dashboard's per-project rollup the same way it scrubs the Replay's lanes.
-- The in-viewer **🔒 Private** toggle is a visual preview only — the underlying file still
-  contains real names. Never rely on it for sharing.
+- The in-viewer **🔒 Private** toggle — in the Replay's HUD and the Dashboard's header alike —
+  is a visual preview only; the underlying file still contains real names. Never rely on it
+  for sharing.
+- The two pages cross-link by output filename, so a `--share` pair points at each other rather
+  than back at the private builds. Set both `--out` and `--dashboard-out` for a shareable pair.
 
 ## Flags
 

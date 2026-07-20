@@ -32,7 +32,9 @@
     background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23g)'/%3E%3C/svg%3E")}
 
   .wrap{max-width:1080px;margin:0 auto;padding:26px 20px 64px}
-  header{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+  header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:22px}
+  header .brand{align-self:baseline}
+  a.nav{text-decoration:none}
   .brand{font-family:var(--mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
   .brand b{font-family:var(--serif);font-style:italic;font-weight:700;font-size:17px;
     letter-spacing:.01em;text-transform:none;color:var(--text)}
@@ -44,6 +46,9 @@
     border-radius:10px 4px 9px 5px/5px 9px 4px 10px;padding:6px 12px;cursor:pointer}
   .btn:hover{color:var(--text);border-color:var(--graphite)}
   .btn[aria-pressed="true"]{color:var(--bg);background:var(--graphite);border-color:var(--graphite)}
+  /* Private is a mode, not a selection — outline it like the Replay's .hbtn.on */
+  #priv[aria-pressed="true"]{color:var(--ui);border-color:var(--ui);
+    background:rgba(250,246,234,.92)}
   .btn:focus-visible{outline:2px solid var(--ui);outline-offset:2px}
   .custom{display:none;align-items:center;gap:6px;font-family:var(--mono);font-size:12px;color:var(--muted)}
   .custom.on{display:flex}
@@ -102,6 +107,9 @@
 <div class="wrap">
   <header>
     <div class="brand">Trace <b>Dashboard</b></div>
+    <a class="btn nav" id="toreplay" href="#">← Replay</a>
+    <button class="btn" id="priv" aria-pressed="false"
+            title="Preview with project names hidden">🔒 Private</button>
     <div class="range" id="range"></div>
   </header>
 
@@ -167,6 +175,10 @@ const DATA = __DATA_JSON__;
 
 const $ = s => document.querySelector(s);
 const TOKF = ["in", "out", "cr", "cc"];
+
+// Preview only — the file still contains real names. Share via build.py --share.
+const ALIAS = DATA.alias || {}; let privateMode = false;
+const disp = p => privateMode ? (ALIAS[p] || "•••") : p;
 
 const fmtDur = m => {
   if (!m) return "—";
@@ -239,7 +251,7 @@ function render() {
     const pct = totM ? (r.m / totM * 100) : 0;
     const c = DATA.projects[r.p] || "#9c9280";
     return `<tr>
-      <td><span class="sw" style="background:${c}"></span>${esc(r.p)}</td>
+      <td><span class="sw" style="background:${c}"></span>${esc(disp(r.p))}</td>
       <td>${fmtDur(r.m)}</td>
       <td class="dim">${fmtDur(r.cm)}</td>
       <td class="barcell"><div class="meter" title="${pct.toFixed(1)}% of tracked time">
@@ -312,7 +324,17 @@ document.querySelectorAll("th[data-s]").forEach(th => th.onclick = () => {
 });
 $("#from").onchange = $("#to").onchange = render;
 
+$("#priv").onclick = e => {
+  privateMode = !privateMode;
+  e.currentTarget.setAttribute("aria-pressed", String(privateMode));
+  e.currentTarget.classList.toggle("on", privateMode);
+  render();
+};
+
 (function init() {
+  // a --share build has nothing left to reveal, and no Replay link if none was written
+  if (DATA.share) $("#priv").style.display = "none";
+  if (DATA.replay) $("#toreplay").href = DATA.replay; else $("#toreplay").style.display = "none";
   const all = DATA.days.map(d => d.date).sort();
   $("#from").value = all[0] || ""; $("#to").value = all[all.length - 1] || "";
   $("#range").textContent = DATA.range;

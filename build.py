@@ -7,18 +7,19 @@ Deterministic (no LLM): reads ~/.claude/projects/*/*.jsonl, treats each message 
 as activity, and builds per-day focus segments — a new segment starts whenever the project (cwd)
 changes or there's an idle gap longer than --gap. Injects the result into template.html → trace.html.
 
-Also emits a Dashboard (dashboard.html): the same days rolled up per project into tracked time
-and tokens billed, filterable by period. Tracked time is Focus Segment time, not wall clock —
-it measures when you were actually at the keyboard, so a session you replied to hours later
-counts the reply, not the wait.
+Also emits a Dashboard (dashboard.html): the same days rolled up per project, filterable by
+period, reporting two different clocks (see attribute_time) — Tracked time, which charges the
+span between your typed messages to whatever you were on, and Claude time, which is how long
+the model actually ran.
 
     python3 build.py                 # last --days days
     python3 build.py --days 30       # custom window
     python3 build.py --gap 15        # custom idle-gap (minutes)
+    python3 build.py --offtime 20    # idle cut-off for Tracked time (minutes)
     python3 build.py --sources typed,queued,sdk   # include headless runs
     python3 build.py --no-dashboard  # Replay only
 """
-import argparse, glob, json, os, sys, time
+import argparse, bisect, glob, json, os, sys, time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -119,7 +120,14 @@ def gather_events(days_back, sources, tz):
 
 
 def gather_usage(days_back, tz):
-    """Return {(date, project label): counters} of MODEL TOKENS BILLED, for the Dashboard.
+    """Return (usage, stamps) describing MODEL TURNS, for the Dashboard.
+
+      usage  = {(date, project label): token counters}
+      stamps = {date: {project label: [minute-of-day, ...] sorted}}
+
+    `stamps` is when the model was demonstrably running. attribute_time uses it to end an
+    abandoned block at the last real response instead of guessing, and it is the basis of
+    Claude time.
 
     This is deliberately the *inverse* of gather_events' filter, and the distinction matters:
     a Focus Segment answers "where was the person?", so it admits only typed messages. Tokens
@@ -135,7 +143,7 @@ def gather_usage(days_back, tz):
     Cache fields are kept separate rather than folded into input: cache reads and cache writes
     are billed at different rates from fresh input, so summing them would misstate the cost.
     """
-    per = {}
+    per, stamps = {}, {}
     seen = set()
     for path in transcript_files(days_back):
         try:
@@ -168,7 +176,10 @@ def gather_usage(days_back, tz):
                     dt = datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(tz)
                 except ValueError:
                     continue
-                k = (dt.date(), label_of(project_of(cwd)))
+                plabel = label_of(project_of(cwd))
+                stamps.setdefault(dt.date(), {}).setdefault(plabel, []).append(
+                    dt.hour*60 + dt.minute + dt.second/60.0)
+                k = (dt.date(), plabel)
                 c = per.setdefault(k, {"in": 0, "out": 0, "cr": 0, "cc": 0, "turns": 0})
                 # top-level usage is already the whole turn — `usage.iterations` re-states the
                 # same numbers per step, so summing those instead would double count
@@ -177,7 +188,58 @@ def gather_usage(days_back, tz):
                 c["cr"] += int(u.get("cache_read_input_tokens") or 0)
                 c["cc"] += int(u.get("cache_creation_input_tokens") or 0)
                 c["turns"] += 1
-    return per
+    for by_proj in stamps.values():
+        for v in by_proj.values():
+            v.sort()   # transcripts interleave across files; attribute_time bisects these
+    return per, stamps
+
+
+def attribute_time(evs, day_stamps, offtime):
+    """Charge the day's clock to projects. Returns {project: {"m": tracked, "cm": claude}}.
+
+    Tracked time answers "how long was I on this?" by charging the span between consecutive
+    typed messages to whatever project the EARLIER message was in — the next thing you type,
+    on any project, is what ends the previous one:
+
+        13:00 type on A ─┐
+                         ├─ 12m charged to A
+        13:12 type on B ─┘
+
+    That deliberately counts thinking, reading, and waiting on the agent, because all of it is
+    time spent on that project. It only breaks down when you walk away, so a gap wider than
+    `offtime` is treated as leaving rather than working: the block ends at the last model turn
+    for that project (real evidence that work was still happening), capped at `offtime` so a
+    long unattended agent run can't bank an hour you weren't there for.
+
+        13:12 type on B, model's last turn 13:20, next typing 14:15 (63m > offtime)
+          → B gets 13:12–13:20 = 8m; 13:20–14:15 is charged to nobody
+
+    Claude time is a different question — how long the model actually ran — measured from each
+    typed message to the last turn it produced before you typed again. It is NOT capped: if an
+    agent genuinely ran 40 minutes, that is the honest number. So Claude time can exceed
+    tracked time on unattended runs, and is far below it on days of reading and thinking.
+    """
+    out = {}
+    for i, (t, p, _, _) in enumerate(evs):
+        nxt = evs[i+1][0] if i + 1 < len(evs) else None
+        ss = day_stamps.get(p) or []
+        # last model turn for this project inside [t, nxt) — the window this message owns
+        lo = bisect.bisect_left(ss, t)
+        hi = bisect.bisect_left(ss, nxt) if nxt is not None else len(ss)
+        claude_end = ss[hi-1] if hi > lo else t
+
+        if nxt is not None and nxt - t <= offtime:
+            end = nxt                       # you came back in time — the whole gap is yours
+        else:
+            end = min(max(claude_end, t), t + offtime)   # you left — stop where work stopped
+
+        r = out.setdefault(p, {"m": 0.0, "cm": 0.0})
+        r["m"] += max(0.0, end - t)
+        r["cm"] += max(0.0, claude_end - t)
+    for r in out.values():
+        r["m"] = round(r["m"], 2)
+        r["cm"] = round(r["cm"], 2)
+    return out
 
 
 def coalesce(segs, min_dwell):
@@ -263,7 +325,7 @@ def build_threads(evs, idle_gap):
     return th, swp
 
 
-def build_days(events, idle_gap, min_dwell):
+def build_days(events, idle_gap, min_dwell, stamps=None, offtime=15.0):
     by_date = {}
     for dt, proj, sid, branch in events:
         m = dt.hour*60 + dt.minute + dt.second/60.0
@@ -271,6 +333,7 @@ def build_days(events, idle_gap, min_dwell):
     days = []
     activity = {}   # project -> total minutes after coalescing (for color ranking)
     raw_total = 0
+    stamps = stamps or {}
     for date in sorted(by_date):
         evs = sorted(by_date[date], key=lambda t: t[0])
         segs = []
@@ -290,18 +353,16 @@ def build_days(events, idle_gap, min_dwell):
             s["e"] = round(max(s["e"], s["s"] + 1.0), 2)
             s["s"] = round(s["s"], 2)
             activity[s["p"]] = activity.get(s["p"], 0) + (s["e"] - s["s"])
-        # Dashboard rollup. Minutes come from the coalesced Focus Segments, so the Dashboard
-        # and the Replay always agree on how long a day was. Typed counts come from the raw
-        # events instead — a project whose blips were all absorbed by --min-dwell keeps its
-        # real message count while showing 0 tracked minutes, which is the honest reading.
-        st, sess = {}, {}
-        for s in segs:
-            st.setdefault(s["p"], {"m": 0.0, "typed": 0, "sess": 0})["m"] += s["e"] - s["s"]
+        # Dashboard rollup. Tracked/Claude minutes come from attribute_time, NOT from the
+        # Focus Segments the Replay draws — segments answer "where was the point?", which is
+        # a narrower question than "how long was I on this?" (see attribute_time).
+        st, sess = attribute_time(evs, stamps.get(date, {}), offtime), {}
+        for r in st.values():
+            r.setdefault("typed", 0); r.setdefault("sess", 0)
         for m, p, sid, _ in evs:
-            st.setdefault(p, {"m": 0.0, "typed": 0, "sess": 0})["typed"] += 1
+            st.setdefault(p, {"m": 0.0, "cm": 0.0, "typed": 0, "sess": 0})["typed"] += 1
             sess.setdefault(p, set()).add(sid)
         for p, r in st.items():
-            r["m"] = round(r["m"], 2)
             r["sess"] = len(sess.get(p, ()))
         day = {"date": date.isoformat(),
                "label": date.strftime("%a %b %d"),
@@ -340,6 +401,9 @@ def main():
     ap.add_argument("--sources", default="typed,queued",
                     help="which promptSources count as 'me' (comma list). "
                          "add 'sdk' to include headless runs, 'system' for injected prompts")
+    ap.add_argument("--offtime", type=float, default=15.0,
+                    help="Dashboard: a gap wider than this between typed messages counts as "
+                         "away, not working; the block then ends at the last model turn")
     ap.add_argument("--dashboard-template", default="dashboard.template.html",
                     help="template for the Dashboard page")
     ap.add_argument("--dashboard-out", default="dashboard.html", help="Dashboard output file")
@@ -355,13 +419,14 @@ def main():
     events = gather_events(args.days, sources, tz)
     if not events:
         sys.exit("No typed messages found — check --sources / that ~/.claude/projects is populated.")
-    days, activity, raw_total = build_days(events, args.gap, args.min_dwell)
+    raw_usage, stamps = gather_usage(args.days, tz)
+    days, activity, raw_total = build_days(events, args.gap, args.min_dwell, stamps, args.offtime)
 
     # Fold token counts onto the (day, project) cells the focus pass already found. Tokens
     # billed to a project on a day the person never typed in it (a cron or headless run) are
     # left out rather than inventing a Lane the Replay never shows — `orphan` reports how much
     # that was, so the omission is visible instead of silent.
-    usage = {(d.isoformat(), p): c for (d, p), c in gather_usage(args.days, tz).items()}
+    usage = {(d.isoformat(), p): c for (d, p), c in raw_usage.items()}
     for d in days:
         for p, row in d["st"].items():
             row.update(usage.pop((d["date"], p), {}))
@@ -449,6 +514,7 @@ def main():
         # The Dashboard only needs the per-day rollup — dropping act/th/swp keeps the page
         # small, and means Share Mode has one less real-name-bearing field to scrub.
         dash = {"range": data["range"], "gap": args.gap, "min_dwell": args.min_dwell,
+                "offtime": args.offtime,
                 "generated": datetime.now(tz).date().isoformat(),
                 "tz": str(getattr(tz, "key", tz)),
                 "projects": colors, "alias": alias, "share": bool(args.share),
@@ -473,6 +539,9 @@ def main():
     print(f"  projects (by time): " + ", ".join(sorted(activity, key=lambda p:-activity[p])[:12]))
     print(f"  → {out_path}")
     if dash_path:
+        trk = sum(v.get("m", 0) for d in days for v in d["st"].values())
+        cml = sum(v.get("cm", 0) for d in days for v in d["st"].values())
+        print(f"  tracked: {trk/60:.0f}h (offtime {args.offtime:g}m) · claude ran {cml/60:.0f}h")
         print(f"  tokens: {tok/1e6:.1f}M in+out · {cache/1e6:.0f}M cache"
               + (f" · {orphan/1e6:.0f}M outside tracked focus (not shown)" if orphan else ""))
         print(f"  → {dash_path}")

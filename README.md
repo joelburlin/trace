@@ -34,6 +34,7 @@ python3 build.py --min-dwell 3   # smoothing: absorb switches shorter than N min
 python3 build.py --sources typed,queued,sdk   # include headless runs (default excludes them)
 python3 build.py --tz America/New_York        # render in a specific timezone (default: system local)
 python3 build.py --share --out trace-share.html   # Share Mode: bake aliases.json in (see below)
+python3 build.py --offtime 20    # Dashboard: idle cut-off for tracked time (min, default 15)
 python3 build.py --no-dashboard  # Replay only, skip the Dashboard page
 open trace.html
 open dashboard.html
@@ -41,24 +42,44 @@ open dashboard.html
 
 ## Dashboard (`dashboard.html`)
 
-Every build also writes a Dashboard: the same days rolled up per project into **tracked time**
-and **tokens**, filterable by Today / Yesterday / Last 7 / Last 30 / All / a custom range.
+Every build also writes a Dashboard: the same days rolled up per project, filterable by
+Today / Yesterday / Last 7 / Last 30 / All / a custom range. It reports **two clocks**, because
+"how long was I on this?" and "how long did the model run?" are different questions.
 
-Two things it deliberately does *not* do:
+**Tracked time** charges the span between your typed messages to whatever you were on — the
+next thing you type, *on any project*, is what ends the previous block:
 
-- **Tracked time is not wall clock.** It's Focus Segment time — the same measure the Replay
-  draws — so a session you replied to three hours later counts the reply, not the wait. That
-  makes it a floor on effort, not a timesheet. It's also sensitive to `--gap`: raising the idle
-  gap folds longer agent-runs into the surrounding segment. If you work in long agentic
-  stretches, try `--gap 30`.
-- **Tokens are not a bill.** Fresh input + output are totalled as "Tokens"; cache reads and
-  writes are shown apart because they bill at different rates — on a typical Claude Code week
-  cache reads are ~95% of raw token volume, so folding them in would inflate the headline
-  roughly 100×. No prices are hardcoded, so nothing here goes stale when rates change.
+```
+13:00  type on A ─┐
+                  ├── 12m charged to A
+13:12  type on B ─┘
+```
 
-Unlike the Replay, tokens count **agent and subagent turns**, not just what you typed — the
-work costs what the agent spends, not what you type. A plain `dashboard.html` contains real
-project names; `--share` scrubs it exactly like the Replay.
+Thinking, reading and waiting on the agent all count, because all of it is time on that
+project. That only breaks when you walk away, so a gap wider than `--offtime` (default 15m) is
+read as leaving: the block ends at the model's last turn — real evidence work was still
+happening — capped at the off-time, so an unattended overnight run can't bank hours you weren't
+there for.
+
+```
+13:12  type on B, model's last turn 13:20, next typing 14:15   (63m gap > 15m off-time)
+       → B gets 13:12–13:20 = 8m;  13:20–14:15 is charged to nobody
+```
+
+**Claude time** is how long the model actually ran, from each message to its last response. It
+is never capped, so it can exceed tracked time on unattended runs and sit well below it on days
+of reading and thinking. It's also invariant to `--offtime`, which makes it a useful control.
+
+The Dashboard draws this rule to scale under *"How the two clocks are counted"*.
+
+**Tokens are not a bill.** Fresh input + output are totalled as "Tokens"; cache reads and writes
+are shown apart because they bill at different rates — on a typical Claude Code week cache reads
+are ~95% of raw token volume, so folding them in would inflate the headline roughly 100×. No
+prices are hardcoded, so nothing here goes stale when rates change.
+
+Unlike the Replay, tokens and Claude time count **agent and subagent turns**, not just what you
+typed. A plain `dashboard.html` contains real project names; `--share` scrubs it exactly like
+the Replay.
 
 ## Share Mode (`aliases.json` + `--share`)
 

@@ -66,6 +66,7 @@ zone). No source edit needed.
 | `--aliases FILE` | `aliases.json` | alternate alias map |
 | `--template FILE` | `template.html` | visual variant template |
 | `--out FILE` | `trace.html` | output path |
+| `--offtime N` | 15 | Dashboard: a gap wider than this between typed messages counts as away, not working |
 | `--no-dashboard` | off | skip the Dashboard page (build only the Replay) |
 | `--dashboard-template FILE` | `dashboard.template.html` | Dashboard template |
 | `--dashboard-out FILE` | `dashboard.html` | Dashboard output path |

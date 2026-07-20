@@ -6,14 +6,26 @@ slivers by eye. We add a **Dashboard** (`dashboard.html`): the same days rolled 
 into tracked time and tokens, filtered by Today / Yesterday / Last 7 / Last 30 / All / custom
 range. It is a second output of the same build, not a view inside the Replay.
 
-Two definitions carry the design:
+The page reports **two clocks**, because "how long was I on this?" and "how long did the model
+run?" are different questions and one number cannot answer both.
 
-**Tracked time is Focus Segment time**, not wall clock. It reuses the segments the Replay
-already draws, so the two pages can never disagree about how long a day was. The cost is that
-it under-reports agentic work: send a prompt, let an agent run 20 minutes, reply — the reply
-lands outside `--gap`, so the wait is not counted. We accept that and say so in the UI rather
-than inventing a second, softer notion of time. The metric is a floor on effort, and `--gap`
-is the honest dial (10m → 30m roughly doubles the total on real transcripts).
+**Tracked time** charges the span between consecutive typed messages to the project of the
+*earlier* message — the next thing you type, on any project, ends the previous block. Thinking,
+reading and waiting on the agent all count, because all of it is time spent on that project.
+A gap wider than `--offtime` is read as leaving rather than working: the block ends at the last
+model turn for that project — evidence work was still happening — capped at `--offtime` so an
+unattended overnight run cannot bank hours nobody was present for.
+
+**Claude time** is measured from each typed message to the last model turn before the next one,
+and is deliberately *not* capped. It is invariant to `--offtime`, which makes it a useful
+control: on real transcripts tracked time moves 75h → 125h as `--offtime` goes 10 → 30, while
+Claude time stays at 96h.
+
+An earlier draft of this work reused Focus Segment time as the tracked number. It was rejected
+once measured: Focus Segments end at `--gap`, so on agentic work — prompt, agent runs 20
+minutes, reply — the wait fell outside every segment and the total came to ~1h/day against
+~2.6h/day under the rule above. Segments answer "where was the Point?", which is the Replay's
+question, not this page's.
 
 **Tokens invert the Replay's filter, deliberately.** `gather_events` admits only typed
 messages so the Point traces the person. Tokens are spent almost entirely by the agent —
@@ -33,6 +45,11 @@ into one "Tokens" figure overstated the number by ~100× in the first cut of thi
   that the day is legible without numbers. A separate page leaves that claim intact.
 - **Wall-clock time from first to last message of a day** — rejected: it counts lunch, meetings,
   and overnight gaps as work. It would produce bigger, friendlier numbers that are simply false.
+- **Focus Segment time as the tracked number** — rejected after measuring; see above.
+- **A fixed tail on overflow** (credit N minutes and stop) — rejected: it credits the same N
+  whether the model ran 20 seconds or 10 minutes, when the transcript already says which.
+- **Crediting the full off-time on overflow** — rejected for the same reason, in the generous
+  direction: it pays out the whole cut-off even when the model finished almost immediately.
 - **Estimated cost in dollars** — rejected for now: it means hardcoding per-model prices that
   go stale silently and are wrong for anyone on a subscription rather than API billing. Tokens
   are the durable unit; a price map can layer on later if someone wants it.

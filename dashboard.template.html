@@ -78,6 +78,21 @@
   .meter i{display:block;height:100%;border-radius:4px}
   .dim{color:var(--faint)}
   .empty{padding:34px 16px;text-align:center;color:var(--muted);font-family:var(--mono);font-size:12px}
+
+  /* how-it-counts explainer */
+  details.explain{margin-top:20px;background:var(--surface);border:1.3px solid var(--border);
+    box-shadow:var(--shadow);border-radius:12px 5px 11px 6px/6px 11px 5px 12px;padding:12px 15px}
+  details.explain summary{cursor:pointer;font-family:var(--mono);font-size:11px;
+    letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+  details.explain summary:hover{color:var(--text)}
+  details.explain[open] summary{margin-bottom:12px}
+  .diagram{width:100%;height:auto;overflow:visible;font-family:var(--mono)}
+  .diagram text{font-size:10px;fill:var(--muted)}
+  .diagram text.t{fill:var(--text);font-size:10.5px}
+  .diagram text.n{fill:var(--faint);font-size:9px}
+  .explain p{font-size:13.5px;margin:12px 0 0;max-width:74ch}
+  .explain code{font-family:var(--mono);font-size:12px;background:var(--surface-2);
+    padding:1px 5px;border-radius:4px}
   footer{margin-top:22px;font-family:var(--mono);font-size:10.5px;color:var(--faint);line-height:1.7}
   a{color:var(--ui)}
   @media (max-width:640px){ .barcell{display:none} .tile .v{font-size:22px} }
@@ -112,17 +127,33 @@
       <thead><tr>
         <th data-s="p">Project</th>
         <th data-s="m">Tracked</th>
+        <th data-s="cm">Claude</th>
         <th class="barcell">Share</th>
         <th data-s="typed">Msgs</th>
         <th data-s="sess">Sessions</th>
         <th data-s="tok">Tokens</th>
-        <th data-s="out">Output</th>
         <th data-s="cache">Cache</th>
       </tr></thead>
       <tbody id="rows"></tbody>
     </table>
     <div class="empty" id="empty" hidden>No tracked activity in this period.</div>
   </div>
+
+  <details class="explain">
+    <summary>How the two clocks are counted</summary>
+    <svg class="diagram" viewBox="-8 -4 740 270" id="diagram"></svg>
+    <p><b>Tracked time</b> charges the span between your typed messages to whichever project
+    the <i>earlier</i> message was in — the next thing you type, on any project, is what ends
+    the previous block. Thinking, reading and waiting on the agent all count, because all of it
+    is time on that project.</p>
+    <p>That only breaks when you walk away, so a gap wider than the off-time
+    (<code id="ot1"></code>) is read as leaving. The block then ends at the model's last turn —
+    real evidence work was still happening — capped at the off-time so an unattended agent
+    can't bank hours you weren't there for.</p>
+    <p><b>Claude time</b> answers a different question: how long the model actually ran,
+    measured from each message to its last response. It is never capped, so it can exceed
+    tracked time on unattended runs and fall well below it on days of reading and thinking.</p>
+  </details>
 
   <footer id="foot"></footer>
 </div>
@@ -170,8 +201,8 @@ function aggregate() {
     let touched = false;
     for (const [p, r] of Object.entries(d.st)) {
       touched = true;
-      const a = per.get(p) || { p, m: 0, typed: 0, sess: 0, in: 0, out: 0, cr: 0, cc: 0 };
-      a.m += r.m || 0; a.typed += r.typed || 0; a.sess += r.sess || 0;
+      const a = per.get(p) || { p, m: 0, cm: 0, typed: 0, sess: 0, in: 0, out: 0, cr: 0, cc: 0 };
+      a.m += r.m || 0; a.cm += r.cm || 0; a.typed += r.typed || 0; a.sess += r.sess || 0;
       for (const k of TOKF) a[k] += r[k] || 0;
       per.set(p, a);
     }
@@ -191,6 +222,7 @@ function render() {
 
   $("#tiles").innerHTML = [
     ["Tracked time", fmtDur(totM), days ? `over ${days} active day${days > 1 ? "s" : ""}` : "no activity"],
+    ["Claude time", fmtDur(tot("cm")), "model actually running"],
     ["Projects", String(rows.length), rows.length ? "touched in period" : "—"],
     ["Typed messages", fmtNum(tot("typed")), `${fmtNum(tot("sess"))} sessions`],
     ["Tokens", fmtNum(tot("tok")), `${fmtNum(tot("in"))} in · ${fmtNum(tot("out"))} out`],
@@ -209,12 +241,12 @@ function render() {
     return `<tr>
       <td><span class="sw" style="background:${c}"></span>${esc(r.p)}</td>
       <td>${fmtDur(r.m)}</td>
+      <td class="dim">${fmtDur(r.cm)}</td>
       <td class="barcell"><div class="meter" title="${pct.toFixed(1)}% of tracked time">
         <i style="width:${pct.toFixed(1)}%;background:${c}"></i></div></td>
       <td>${fmtNum(r.typed)}</td>
       <td class="dim">${fmtNum(r.sess)}</td>
       <td>${fmtNum(r.tok)}</td>
-      <td class="dim">${fmtNum(r.out)}</td>
       <td class="dim">${fmtNum(r.cache)}</td>
     </tr>`;
   }).join("");
@@ -226,6 +258,46 @@ function render() {
 }
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+/* The worked example, drawn to scale on a 13:00–14:20 axis. Kept as generated SVG so the
+   off-time it illustrates is always the off-time this build actually used. */
+function drawDiagram() {
+  const OT = DATA.offtime, T0 = 780, T1 = 860, W = 700, X = t => 10 + (t - T0) / (T1 - T0) * W;
+  const A = "#4f83f1", B = "#1fae8c", g = [];
+  const tick = t => `<line x1="${X(t)}" y1="26" x2="${X(t)}" y2="232" stroke="var(--border)" stroke-dasharray="2 3"/>`;
+  const msg = (t, y, c, lbl) => `<circle cx="${X(t)}" cy="${y}" r="4.5" fill="${c}"/>
+    <text class="t" x="${X(t)}" y="${y - 11}" text-anchor="middle">${lbl}</text>`;
+  const band = (t0, t1, y, c, lbl) => `<rect x="${X(t0)}" y="${y}" width="${X(t1) - X(t0)}" height="17"
+    rx="3" fill="${c}" opacity=".26" stroke="${c}" stroke-width="1.2"/>
+    <text class="t" x="${(X(t0) + X(t1)) / 2}" y="${y + 12.5}" text-anchor="middle">${lbl}</text>`;
+
+  for (const t of [780, 792, 800, 855]) g.push(tick(t));
+  // hour axis
+  g.push(`<line x1="10" y1="240" x2="${10 + W}" y2="240" stroke="var(--muted)"/>`);
+  for (const t of [780, 800, 820, 840, 860])
+    g.push(`<text class="n" x="${X(t)}" y="252" text-anchor="middle">${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}</text>`);
+
+  g.push(`<text class="n" x="10" y="18">you type</text>`);
+  g.push(msg(780, 42, A, "A"), msg(792, 42, B, "B"), msg(855, 42, B, "B"));
+  g.push(`<text class="n" x="10" y="76">model runs</text>`);
+  g.push(`<rect x="${X(792)}" y="84" width="${X(800) - X(792)}" height="10" rx="2" fill="${B}" opacity=".5"/>`);
+  g.push(`<text class="n" x="${X(800) + 6}" y="93">last turn 13:20</text>`);
+
+  g.push(`<text class="n" x="10" y="124">tracked</text>`);
+  g.push(band(780, 792, 132, A, "A · 12m"));
+  g.push(band(792, 800, 132, B, "B · 8m"));
+  g.push(`<rect x="${X(800)}" y="132" width="${X(855) - X(800)}" height="17" rx="3"
+    fill="none" stroke="var(--idle)" stroke-dasharray="3 3"/>
+    <text class="n" x="${(X(800) + X(855)) / 2}" y="144.5" text-anchor="middle">away — charged to nobody</text>`);
+
+  g.push(`<text class="n" x="10" y="180">why</text>`);
+  g.push(`<text class="n" x="${X(780)}" y="196">gap 12m ≤ ${OT}m → all of it is A's</text>`);
+  g.push(`<text class="n" x="${X(800) + 6}" y="196">gap 63m &gt; ${OT}m → B stops at the model's last turn</text>`);
+  g.push(`<text class="n" x="${X(792)}" y="212">(had the model run past ${OT}m, B would cap at ${OT}m)</text>`);
+
+  $("#diagram").innerHTML = g.join("");
+  $("#ot1").textContent = OT + "m";
+}
 
 document.querySelectorAll(".bar .btn").forEach(b => b.onclick = () => {
   period = b.dataset.p;
@@ -244,8 +316,11 @@ $("#from").onchange = $("#to").onchange = render;
   const all = DATA.days.map(d => d.date).sort();
   $("#from").value = all[0] || ""; $("#to").value = all[all.length - 1] || "";
   $("#range").textContent = DATA.range;
+  drawDiagram();
   $("#foot").innerHTML =
-    `Tracked time = Focus Segment time (idle gap ${DATA.gap}m, min-dwell ${DATA.min_dwell}m) — keyboard time, not wall clock.<br>`
+    `Tracked time charges the span between typed messages to the earlier one; gaps over the `
+    + `${DATA.offtime}m off-time end at the model's last turn. Claude time is how long the model ran. `
+    + `See “How the two clocks are counted” above.<br>`
     + `Tokens = fresh input + output, across agent and subagent turns. Cache is listed apart because it bills at a different rate.<br>`
     + `Days bucketed in ${esc(DATA.tz)} · built ${esc(DATA.generated)}`
     + (DATA.share ? " · <b>Share Mode</b> — project names are aliases." : "");
